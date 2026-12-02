@@ -1,6 +1,7 @@
 /**
- * 画面の外枠（M0 の仮画面）。作成画面は M1 以降で実装する。
+ * 画面の外枠。
  */
+import { mountViewer } from './viewer';
 export interface ShellOptions {
   edition: 'dev' | 'release';
   /** Dev 版だけで表示する追加情報 */
@@ -22,8 +23,10 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   }
   const main = document.createElement('main');
   main.className = 'app-main';
+  mountViewer(main);
   const p = document.createElement('p');
-  p.textContent = '準備中です（M0：開発環境の準備）。作成画面は次の段階から実装します。';
+  p.className = 'note';
+  p.textContent = '開発中（M1：描画）。色を塗る操作と自由な回転は次の段階で追加します。';
   main.append(p);
   if (opts.extra) main.append(opts.extra);
   root.append(header, main);
