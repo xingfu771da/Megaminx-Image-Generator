@@ -1,0 +1,20 @@
+{
+  "name": "megaminx-image-generator",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev:release": "vite --mode release",
+    "dev:dev": "vite --mode dev",
+    "build": "npm run typecheck && vite build --mode release && vite build --mode dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:release": "node scripts/check-release.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

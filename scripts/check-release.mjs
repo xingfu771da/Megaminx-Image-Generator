@@ -1,0 +1,38 @@
+// Release 版のビルド（dist/ のうち Dev 用フォルダ以外）に Dev 版だけのコードが混ざっていないか確認する。
+// 要件定義書 1.4「Release を公開する前に確認する点」に対応。
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const config = readFileSync('vite.config.ts', 'utf8');
+const devPath = config.match(/DEV_PATH = '([^']+)'/)?.[1];
+const marker = readFileSync('src/dev/index.ts', 'utf8').match(/DEV_ONLY_MARKER = '([^']+)'/)?.[1];
+if (!devPath || !marker) throw new Error('DEV_PATH または DEV_ONLY_MARKER が見つかりません');
+
+const dist = 'dist';
+if (!existsSync(join(dist, 'index.html'))) throw new Error('dist/index.html がありません。先に npm run build を実行してください');
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name);
+    return statSync(p).isDirectory() ? walk(p) : [p];
+  });
+}
+
+const releaseFiles = walk(dist).filter((p) => !relative(dist, p).startsWith(devPath));
+const problems = [];
+for (const file of releaseFiles) {
+  const text = readFileSync(file, 'latin1');
+  if (text.includes(marker)) problems.push(`${file}: Dev 版だけのコードが含まれています`);
+  if (text.includes(devPath)) problems.push(`${file}: Dev 版の場所が書かれています`);
+}
+
+const devFiles = existsSync(join(dist, devPath)) ? walk(join(dist, devPath)) : [];
+if (!devFiles.some((f) => readFileSync(f, 'latin1').includes(marker))) {
+  problems.push(`dist/${devPath}: Dev 版のビルドが見つからないか、目印がありません`);
+}
+
+if (problems.length) {
+  console.error('Release 版の確認に失敗しました:\n' + problems.map((p) => '  - ' + p).join('\n'));
+  process.exit(1);
+}
+console.log(`OK: Release 版 ${releaseFiles.length} ファイルに Dev 版のコードは含まれていません`);
