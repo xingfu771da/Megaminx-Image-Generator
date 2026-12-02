@@ -1,0 +1,17 @@
+:root {
+  color-scheme: light;
+  --bg: #f5f5f4;
+  --text: #1c1917;
+  --muted: #57534e;
+  --accent: #1d4ed8;
+  --dev: #3730a3;
+  --dev-bg: #e0e7ff;
+  font-family: 'Noto Sans JP', system-ui, sans-serif;
+}
+body { margin: 0; background: var(--bg); color: var(--text); }
+.app-header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: #fff; border-bottom: 1px solid #e7e5e4; }
+.app-header h1 { margin: 0; font-size: 18px; }
+.badge-dev { font-size: 12px; font-weight: 700; color: var(--dev); background: var(--dev-bg); border-radius: 4px; padding: 2px 6px; }
+.app-main { padding: 16px; max-width: 720px; margin: 0 auto; line-height: 1.7; }
+.dev-info { border: 1px solid #c7d2fe; border-radius: 10px; background: #fff; padding: 8px 16px; }
+.dev-info h2 { font-size: 15px; }

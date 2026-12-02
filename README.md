@@ -27,6 +27,7 @@ npm run build         # Release 版と Dev 版をビルド（dist/）
 | `src/dev/` | Dev 版だけの機能（Release 版には含まれない） |
 | `apps/release/` | Release 版の入口 |
 | `apps/dev/` | Dev 版の入口 |
-| `docs/` | 要件定義書・描画仕様メモ・実装計画 |
+| `docs/` | 描画仕様 |
+| `tools/prototype/` | 描画の試作（Python） |
 
 Release 版のビルドに Dev 版だけの機能が混ざっていないことは、`npm run check:release` で確認します（CI でも毎回実行）。
