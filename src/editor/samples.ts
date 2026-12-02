@@ -1,0 +1,40 @@
+/**
+ * 見本の配色（最初にいただいた参照画像2枚から色を読み取ったもの）。M1 の表示確認用。
+ */
+export const SAMPLE_COLORS: Record<'top' | 'persp', Record<string, string>> = {
+  top: {
+    '0:center': '#b3b3b3',
+    '1:c4': '#ff55ff',
+    '1:center': '#ff55ff',
+    '1:e3': '#ff55ff',
+    '1:e4': '#ff55ff',
+    '2:center': '#00ff00',
+    '2:e0': '#00ff00',
+    '3:center': '#ff5500',
+    '3:e1': '#00ff00',
+    '7:center': '#ffff9a',
+    '8:c4': '#ffff00',
+    '8:center': '#00ffff',
+  },
+  persp: {
+    '0:c3': '#0000ff',
+    '0:center': '#00ff00',
+    '0:e2': '#ffff00',
+    '1:c1': '#ffff00',
+    '1:center': '#0000ff',
+    '1:e1': '#0000ff',
+    '1:e3': '#0000ff',
+    '2:center': '#ffff00',
+    '2:e0': '#ffff00',
+    '5:center': '#ffffff',
+    '5:e0': '#ffffff',
+    '5:e1': '#fefefe',
+    '5:e2': '#ffffff',
+    '5:e3': '#ffffff',
+    '5:e4': '#ffffff',
+    '6:center': '#ff0000',
+    '6:e2': '#ff0000',
+    '7:c3': '#ffffff',
+    '7:center': '#ff55ff',
+  },
+};
