@@ -4,7 +4,7 @@ import { devFeatures } from './dev';
 
 const info = devFeatures();
 const extra = document.createElement('section');
-extra.className = 'dev-info';
+extra.className = 'card dev-info';
 extra.dataset.marker = info.marker;
 extra.innerHTML = '<h2>Dev 版だけの機能（予定）</h2>';
 const ul = document.createElement('ul');

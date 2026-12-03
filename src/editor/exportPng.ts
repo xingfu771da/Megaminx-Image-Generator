@@ -3,6 +3,9 @@
  */
 import { PNG_KEYWORD, parse, serialize, DocError, type DiagramDoc } from '../core/document';
 import { readText, writeText, isPng } from '../core/png';
+import { makeZip } from '../core/zip';
+import { renderDoc } from './docRender';
+import type { AppSettings } from './store';
 
 /** SVG を PNG（バイト列）にする */
 export async function svgToPng(svg: string, width: number, height: number): Promise<Uint8Array> {
@@ -64,6 +67,13 @@ export async function savePng(bytes: Uint8Array, fileName: string): Promise<'sha
       // 共有できないときはダウンロードにする
     }
   }
+  download(blob, fileName);
+  return 'downloaded';
+}
+
+export type ExportResult = 'shared' | 'downloaded' | 'cancelled';
+
+function download(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -72,5 +82,30 @@ export async function savePng(bytes: Uint8Array, fileName: string): Promise<'sha
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/**
+ * 複数の PNG をまとめて保存する（A-71）。
+ * スマホ：共有メニューにまとめて渡す。PC（または共有できないとき）：1 つの ZIP にしてダウンロード。
+ */
+export async function saveMany(files: { name: string; bytes: Uint8Array }[], zipName: string): Promise<ExportResult> {
+  if (files.length === 1) return savePng(files[0].bytes, files[0].name);
+  const list = files.map((f) => new File([f.bytes as BlobPart], f.name, { type: 'image/png' }));
+  if (isTouch() && navigator.canShare?.({ files: list })) {
+    try {
+      await navigator.share({ files: list });
+      return 'shared';
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return 'cancelled';
+    }
+  }
+  const zip = makeZip(files.map((f) => ({ name: f.name, data: f.bytes })));
+  download(new Blob([zip as BlobPart], { type: 'application/zip' }), zipName);
   return 'downloaded';
+}
+
+/** 図のデータから、データ入りの PNG を作る */
+export async function docToPng(doc: DiagramDoc, s: AppSettings, size: number): Promise<Uint8Array> {
+  const out = renderDoc(doc, s, size, '#ffffff');
+  return embedDoc(await svgToPng(out.svg, out.width, out.height), { ...doc, scheme: { ...s.hex } });
 }

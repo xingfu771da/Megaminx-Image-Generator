@@ -40,6 +40,8 @@ export interface RenderOptions {
   texts?: TextOptions;
   /** 背景色。省略時は透明 */
   background?: string;
+  /** 未塗装色（A-21）。省略時は UNPAINTED */
+  unpainted?: string;
 }
 
 export interface RenderResult {
@@ -101,7 +103,7 @@ export function render(model: MegaminxModel, opts: RenderOptions): RenderResult 
   out.push('<g class="stickers">');
   for (const s of model.stickers) {
     if (!vis.has(s.face)) continue;
-    out.push(`<polygon data-id="${s.id}" data-piece="${s.pieceId}" points="${points(cam, s.polygon)}" fill="${colors[s.id] ?? UNPAINTED}"/>`);
+    out.push(`<polygon data-id="${s.id}" data-piece="${s.pieceId}" points="${points(cam, s.polygon)}" fill="${colors[s.id] ?? opts.unpainted ?? UNPAINTED}"/>`);
   }
   out.push('</g>');
 

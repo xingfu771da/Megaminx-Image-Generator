@@ -1,42 +1,54 @@
 /**
- * 作成画面（M2：塗る操作）。
- * 図・視点の切り替え・元に戻す／やり直し・パレット・センターのモード。
+ * 作成画面。
+ * 図・視点の切り替え・元に戻す／やり直し・パレット・センター・補助マーカー・テキスト・保存。
+ * 図を塗るたびに作成画像一覧へ自動で保管する（A-70）。
  */
-import { buildMegaminx } from '../core/geometry';
 import { Camera, VIEW_PRESETS, type PresetName } from '../core/camera';
 import { identity, matMul, orthonormalize, rotAxis, type Mat3 } from '../core/vec';
 import { render, type TextSize } from '../core/render';
 import { FORMAT_VERSION, newId, DocError, type DiagramDoc } from '../core/document';
-import { baseFileName, defaultFileName, uniqueFileNames, type ViewKind } from '../core/fileName';
-import { svgToPng, embedDoc, extractDoc, savePng } from './exportPng';
-import { COLOR_LABELS, DEFAULT_HEX, PALETTE, faceColors, type ColorKey } from '../core/scheme';
-import { UNPAINTED } from '../core/render';
+import { defaultFileName } from '../core/fileName';
+import { extractDoc, savePng, docToPng } from './exportPng';
+import { COLOR_LABELS, PALETTE, type ColorKey } from '../core/scheme';
 import {
-  History, clearAll, emptyState, resolveColors, setCenterMode, tapSticker, toggleMarker,
+  History, clearAll, emptyState, setCenterMode, tapSticker, toggleMarker,
   type CenterMode, type PaintState, type Tool,
 } from './state';
+import { docRenderOptions, exportNames, isRotated, model } from './docRender';
+import { isBlankDoc, type AppSettings } from './store';
+import { el } from './ui';
 
-const model = buildMegaminx();
-const faceColor = faceColors(model);
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
+export interface EditorContext {
+  settings: AppSettings;
+  /** 設定を変えたとき（補助マーカーの表示など） */
+  saveSettings(): void;
+  /** 図が変わったとき（一覧に保管する） */
+  onChange(doc: DiagramDoc): void;
+  /** PNG を読み込んだとき（一覧に追加する） */
+  onImport(docs: DiagramDoc[]): void;
+  toast(msg: string, action?: { label: string; run: () => void }): void;
 }
 
-export function mountEditor(root: HTMLElement): void {
+export interface EditorApi {
+  open(doc: DiagramDoc): void;
+  newDiagram(opts?: { quiet?: boolean }): void;
+  currentId(): string;
+  /** 設定画面での変更を反映する */
+  refresh(): void;
+  /** 未保管の変更をすぐ一覧に入れる */
+  flush(): void;
+}
+
+export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
+  const s = ctx.settings;
   const history = new History<PaintState>(emptyState());
   let preset: PresetName = 'top';
   /** 自由回転（プリセットを選ぶと回転なしに戻る） */
   let rot: Mat3 = identity();
   let rotated = false;
   let tool: Tool = { kind: 'color', color: 'red' };
-  const hex = { ...DEFAULT_HEX };
-  /** 補助マーカーをまとめて表示するか（A-43） */
-  let showMarkers = true;
   /** 上下のテキスト（A-50〜A-52）。元に戻すの対象外 */
-  const texts = { topOn: true, top: '', bottomOn: false, bottom: '', size: 'medium' as TextSize };
+  const texts = { topOn: true, top: '', bottomOn: false, bottom: '', size: s.textSize as TextSize };
   /** 図の身元（A-60, A-61）と、読み込んだデータのうちこのアプリが知らない項目（C-22） */
   let meta = { id: newId(), createdAt: new Date(), fileName: '', extra: {} as Record<string, unknown> };
 
@@ -83,7 +95,7 @@ export function mountEditor(root: HTMLElement): void {
     const r = matMul(rotAxis(cam.right, dy * k), rotAxis(cam.up, dx * k));
     rot = orthonormalize(matMul(r, drag.startRot));
     rotated = true;
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; changed(); });
   });
   const endPointer = (ev: PointerEvent) => {
     if (!drag || ev.pointerId !== drag.id) return;
@@ -100,11 +112,11 @@ export function mountEditor(root: HTMLElement): void {
 
   // 視点と履歴
   const presetButtons = (['top', 'persp'] as PresetName[]).map((name) =>
-    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '上面図' : '斜視図', onclick: () => { preset = name; rot = identity(); rotated = false; draw(); } }),
+    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '上面図' : '斜視図', onclick: () => { preset = name; rot = identity(); rotated = false; changed(); } }),
   );
-  const undoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↶', title: '元に戻す', onclick: () => { history.undo(); draw(); } });
+  const undoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↶', title: '元に戻す', onclick: () => { history.undo(); changed(); } });
   undoBtn.setAttribute('aria-label', '元に戻す');
-  const redoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↷', title: 'やり直し', onclick: () => { history.redo(); draw(); } });
+  const redoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↷', title: 'やり直し', onclick: () => { history.redo(); changed(); } });
   redoBtn.setAttribute('aria-label', 'やり直し');
   const clearBtn = el('button', { type: 'button', className: 'btn', textContent: '全消去', onclick: () => commit(clearAll(history.value)) });
   const toolbar = el('div', { className: 'editor-toolbar' }, ...presetButtons, undoBtn, redoBtn, clearBtn);
@@ -112,14 +124,12 @@ export function mountEditor(root: HTMLElement): void {
   // パレット
   const swatches = PALETTE.map((key) => {
     const b = el('button', { type: 'button', className: 'swatch', onclick: () => { tool = { kind: 'color', color: key }; draw(); } });
-    b.style.background = hex[key];
     b.setAttribute('aria-label', COLOR_LABELS[key]);
     b.title = COLOR_LABELS[key];
     b.dataset.color = key;
     return b;
   });
   const eraser = el('button', { type: 'button', className: 'swatch swatch-eraser', textContent: '消', onclick: () => { tool = { kind: 'eraser' }; draw(); } });
-  eraser.style.background = UNPAINTED;
   eraser.setAttribute('aria-label', '消しゴム（未塗装に戻す）');
   eraser.title = '消しゴム';
   const toolLabel = el('span', { className: 'card-note' });
@@ -139,8 +149,8 @@ export function mountEditor(root: HTMLElement): void {
     centerHint,
   );
 
-  // 補助マーカー
-  const markerCb = el('input', { type: 'checkbox', checked: showMarkers, onchange: () => { showMarkers = markerCb.checked; draw(); } });
+  // 補助マーカー（表示の ON/OFF は設定として保存する）
+  const markerCb = el('input', { type: 'checkbox', checked: s.showMarkers, onchange: () => { s.showMarkers = markerCb.checked; ctx.saveSettings(); draw(); } });
   const markerCard = el('section', { className: 'card' },
     el('label', { className: 'card-row check' }, markerCb, el('span', { textContent: '補助マーカーを表示' })),
     el('p', { className: 'card-note', textContent: 'ピースを長押し（PC は右クリック）すると、そのピースの補助マーカーを ON／OFF できます。見えない側に塗った色が、図の外に丸で表示されます。' }),
@@ -150,56 +160,37 @@ export function mountEditor(root: HTMLElement): void {
   const textInputs: (() => void)[] = [];
   const textArea = (key: 'top' | 'bottom', label: string) => {
     const on = key === 'top' ? 'topOn' : 'bottomOn';
-    const cb = el('input', { type: 'checkbox', checked: texts[on], onchange: () => { texts[on] = cb.checked; ta.disabled = !cb.checked; draw(); } });
-    const ta = el('textarea', { rows: 2, value: texts[key], placeholder: `${label}に入れる文字（改行できます）`, disabled: !texts[on], oninput: () => { texts[key] = ta.value; draw(); } });
+    const cb = el('input', { type: 'checkbox', checked: texts[on], onchange: () => { texts[on] = cb.checked; ta.disabled = !cb.checked; changed(); } });
+    const ta = el('textarea', { rows: 2, value: texts[key], placeholder: `${label}に入れる文字（改行できます）`, disabled: !texts[on], oninput: () => { texts[key] = ta.value; changed(); } });
     ta.setAttribute('aria-label', `${label}のテキスト`);
     textInputs.push(() => { cb.checked = texts[on]; ta.value = texts[key]; ta.disabled = !texts[on]; });
     return el('div', { className: 'text-field' }, el('label', { className: 'check' }, cb, el('span', { textContent: `${label}にテキストを入れる` })), ta);
   };
   const sizes: [TextSize, string][] = [['small', '小'], ['medium', '中'], ['large', '大']];
-  const sizeButtons = sizes.map(([sz, label]) => el('button', { type: 'button', textContent: label, onclick: () => { texts.size = sz; draw(); } }));
+  const sizeButtons = sizes.map(([sz, label]) => el('button', { type: 'button', textContent: label, onclick: () => { texts.size = sz; changed(); } }));
   const textCard = el('section', { className: 'card' },
     el('div', { className: 'card-head' }, el('h2', { textContent: 'テキスト' })),
     textArea('top', '上'), textArea('bottom', '下'),
     el('div', { className: 'card-row' }, el('span', { className: 'card-label', textContent: '文字の大きさ' }), el('div', { className: 'segmented', role: 'group' }, ...sizeButtons)),
   );
 
-  const toast = el('div', { className: 'toast', role: 'status' });
-  let toastTimer = 0;
-  const showToast = (msg: string) => {
-    toast.textContent = msg;
-    toast.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove('show'), 2600);
-  };
-
-  // ファイル名・出力・読み込み（A-61, A-71〜A-76）
-  const nameInput = el('input', { type: 'text', oninput: () => { meta.fileName = nameInput.value; } });
+  // ファイル名・出力・読み込み（A-61, A-71〜A-76）。出力サイズと名前の付け方は設定画面で選ぶ
+  const nameInput = el('input', { type: 'text', oninput: () => { meta.fileName = nameInput.value; changed(); } });
   nameInput.setAttribute('aria-label', 'ファイル名（任意）');
-  const sizeSelect = el('select', {}, ...[1200, 800, 600].map((n) => el('option', { value: String(n), textContent: `${n}×${n}` })));
-  sizeSelect.setAttribute('aria-label', '出力サイズ');
-  const ruleSelect = el('select', {},
-    el('option', { value: 'asIs', textContent: 'そのまま' }),
-    el('option', { value: 'withView', textContent: 'ファイル名_視点' }),
-    el('option', { value: 'withDate', textContent: '日付_ファイル名' }));
-  ruleSelect.setAttribute('aria-label', 'ファイル名の付け方');
-  const fileInput = el('input', { type: 'file', accept: 'image/png', hidden: true, onchange: () => { void importFile(); } });
+  const fileInput = el('input', { type: 'file', accept: 'image/png', multiple: true, hidden: true, onchange: () => { void importFiles(); } });
   const saveBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNGで保存', onclick: () => { void exportPng(); } });
   const loadBtn = el('button', { type: 'button', className: 'btn', textContent: 'PNGを読み込む', onclick: () => fileInput.click() });
   const newBtn = el('button', { type: 'button', className: 'btn', textContent: '新規作成', onclick: () => newDiagram() });
+  const outputNote = el('p', { className: 'card-note' });
   const fileCard = el('section', { className: 'card' },
     el('div', { className: 'card-head' }, el('h2', { textContent: '保存' })),
     el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: 'ファイル名（任意）' }), nameInput),
-    el('div', { className: 'field-row' },
-      el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: '出力サイズ' }), sizeSelect),
-      el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: '名前の付け方' }), ruleSelect)),
     el('div', { className: 'button-row' }, saveBtn, loadBtn, newBtn, fileInput),
-    el('p', { className: 'card-note', textContent: '保存した PNG には編集データが入っています。「PNGを読み込む」で開くと続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
+    outputNote,
+    el('p', { className: 'card-note', textContent: '作った図は「一覧」に自動で保管されます。保存した PNG には編集データが入っていて、「PNGを読み込む」で続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
   );
 
-  root.append(figure, toolbar, palette, centers, markerCard, textCard, fileCard, toast);
-
-  const viewKind = (): ViewKind => (rotated ? 'custom' : preset);
+  root.append(figure, toolbar, palette, centers, markerCard, textCard, fileCard);
 
   function currentDoc(): DiagramDoc {
     const st = history.value;
@@ -214,104 +205,129 @@ export function mountEditor(root: HTMLElement): void {
       markers: st.markers,
       view: { preset, rot },
       texts: { ...texts },
-      scheme: { ...hex },
+      scheme: { ...s.hex },
       createdAt: meta.createdAt.toISOString(),
       updatedAt: new Date().toISOString(),
     };
   }
 
-  function renderOpts(size = 1200) {
-    const st = history.value;
-    return {
-      view: VIEW_PRESETS[preset],
-      rot,
-      size,
-      colors: resolveColors(st, model, faceColor, hex),
-      markers: showMarkers ? st.markers : [],
-      texts: { top: texts.topOn ? texts.top : '', bottom: texts.bottomOn ? texts.bottom : '', size: texts.size },
-    };
+  // 一覧への自動保管（少し待ってからまとめて保存する）
+  let saveTimer = 0;
+  let dirty = false;
+  function flush(): void {
+    clearTimeout(saveTimer);
+    if (!dirty) return;
+    dirty = false;
+    const doc = currentDoc();
+    if (!isBlankDoc(doc)) ctx.onChange(doc);
+  }
+  function changed(): void {
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(flush, 400);
+    draw();
   }
 
   async function exportPng(): Promise<void> {
     saveBtn.disabled = true;
     try {
-      const out = render(model, { ...renderOpts(Number(sizeSelect.value)), background: '#ffffff' });
-      const png = embedDoc(await svgToPng(out.svg, out.width, out.height), currentDoc());
-      const base = baseFileName({ fileName: meta.fileName, id: meta.id, createdAt: meta.createdAt, view: viewKind() }, ruleSelect.value as 'asIs');
-      const [name] = uniqueFileNames([base]);
+      flush();
+      const doc = currentDoc();
+      const png = await docToPng(doc, s, s.outputSize);
+      const [name] = exportNames([doc], s);
       const result = await savePng(png, name);
-      if (result !== 'cancelled') showToast(`${name} を保存しました`);
+      if (result !== 'cancelled') ctx.toast(`${name} を保存しました`);
     } catch (e) {
-      showToast(`保存できませんでした：${(e as Error).message}`);
+      ctx.toast(`保存できませんでした：${(e as Error).message}`);
     } finally {
       saveBtn.disabled = false;
     }
   }
 
-  async function importFile(): Promise<void> {
-    const file = fileInput.files?.[0];
+  async function importFiles(): Promise<void> {
+    const files = [...(fileInput.files ?? [])];
     fileInput.value = '';
-    if (!file) return;
-    try {
-      const doc = extractDoc(new Uint8Array(await file.arrayBuffer()));
-      loadDoc(doc);
-      showToast(`${file.name} を読み込みました`);
-    } catch (e) {
-      showToast(e instanceof DocError ? e.message : `読み込めませんでした：${(e as Error).message}`);
+    if (!files.length) return;
+    const docs: DiagramDoc[] = [];
+    const errors: string[] = [];
+    for (const file of files) {
+      try {
+        docs.push(extractDoc(new Uint8Array(await file.arrayBuffer())));
+      } catch (e) {
+        errors.push(`${file.name}：${e instanceof DocError ? e.message : (e as Error).message}`);
+      }
+    }
+    if (docs.length) {
+      flush();
+      ctx.onImport(docs);
+      loadDoc(docs[0]);
+    }
+    if (files.length === 1) {
+      ctx.toast(docs.length ? `${files[0].name} を読み込みました` : errors[0]);
+    } else {
+      ctx.toast(`${docs.length} 枚を読み込み、一覧に追加しました${errors.length ? `（${errors.length} 枚は読み込めませんでした）` : ''}`);
     }
   }
 
   function loadDoc(doc: DiagramDoc): void {
     const { formatVersion: _v, id, fileName, stickers, centerMode, manualCenters, markers, view, texts: t, scheme: _s, createdAt, updatedAt: _u, ...extra } = doc;
+    clearTimeout(saveTimer);
+    dirty = false;
     meta = { id, createdAt: new Date(createdAt), fileName: fileName ?? '', extra };
     history.reset({ stickers, centerMode, manualCenters, markers });
     preset = view.preset;
     rot = view.rot;
-    rotated = !rot.every((row, i) => row.every((x, j) => Math.abs(x - (i === j ? 1 : 0)) < 1e-9));
+    rotated = isRotated(doc);
     Object.assign(texts, t);
     syncInputs();
     draw();
   }
 
-  function newDiagram(): void {
+  function newDiagram(opts: { quiet?: boolean } = {}): void {
+    flush();
     meta = { id: newId(), createdAt: new Date(), fileName: '', extra: {} };
     history.reset(emptyState());
     preset = 'top'; rot = identity(); rotated = false;
-    Object.assign(texts, { topOn: true, top: '', bottomOn: false, bottom: '', size: 'medium' });
+    Object.assign(texts, { topOn: true, top: '', bottomOn: false, bottom: '', size: s.textSize });
     syncInputs();
     draw();
-    showToast('新しい図を作成しました');
+    if (!opts.quiet) ctx.toast('新しい図を作成しました');
   }
 
   function syncInputs(): void {
     nameInput.value = meta.fileName;
     nameInput.placeholder = `空欄なら ${defaultFileName(meta.createdAt, meta.id)}`;
+    markerCb.checked = s.showMarkers;
     textInputs.forEach((f) => f());
   }
   syncInputs();
 
   function flipMarker(piece: string): void {
     const next = toggleMarker(history.value, piece);
-    if (!next) { showToast('センターには補助マーカーを付けられません'); return; }
+    if (!next) { ctx.toast('センターには補助マーカーを付けられません'); return; }
     commit(next);
     const on = next.markers.includes(piece);
-    showToast(on ? '補助マーカー：ON（見えない側に色があれば図の外に表示）' : '補助マーカー：OFF');
+    ctx.toast(on ? '補助マーカー：ON（見えない側に色があれば図の外に表示）' : '補助マーカー：OFF');
   }
 
   function commit(next: PaintState | null): void {
     if (!next) return;
     history.push(next);
-    draw();
+    changed();
   }
 
   function draw(): void {
     const st = history.value;
-    figure.innerHTML = render(model, renderOpts()).svg;
+    figure.innerHTML = render(model, docRenderOptions(currentDoc(), s)).svg;
     sizeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(sizes[i][0] === texts.size)));
     presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!rotated && (i === 0 ? 'top' : 'persp') === preset)));
     undoBtn.disabled = !history.canUndo;
     redoBtn.disabled = !history.canRedo;
-    swatches.forEach((b) => b.setAttribute('aria-pressed', String(tool.kind === 'color' && tool.color === b.dataset.color)));
+    swatches.forEach((b) => {
+      b.style.background = s.hex[b.dataset.color as ColorKey];
+      b.setAttribute('aria-pressed', String(tool.kind === 'color' && tool.color === b.dataset.color));
+    });
+    eraser.style.background = s.unpainted;
     eraser.setAttribute('aria-pressed', String(tool.kind === 'eraser'));
     toolLabel.textContent = `選択中：${tool.kind === 'eraser' ? '消しゴム' : COLOR_LABELS[tool.color as ColorKey]}`;
     modeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(modes[i][0] === st.centerMode)));
@@ -320,6 +336,16 @@ export function mountEditor(root: HTMLElement): void {
       manual: 'センターをタップすると、塗る／塗らないが切り替わります（色は配色どおり）。',
       none: 'センターはすべて未塗装になります。',
     }[st.centerMode];
+    const naming = { asIs: 'そのまま', withView: 'ファイル名_視点', withDate: '日付_ファイル名' }[s.namingRule];
+    outputNote.textContent = `出力サイズ ${s.outputSize}px・名前の付け方「${naming}」（「設定」で変更できます）`;
   }
   draw();
+
+  return {
+    open: loadDoc,
+    newDiagram,
+    currentId: () => meta.id,
+    refresh: () => { syncInputs(); draw(); },
+    flush,
+  };
 }
