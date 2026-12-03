@@ -103,3 +103,17 @@ describe('補助マーカーの並び順', () => {
     expect(checked).toBeGreaterThan(0);
   });
 });
+
+describe('補助マーカーの位置', () => {
+  it('1つだけなら、隠れたステッカーがある向きの輪郭の外に出る', () => {
+    const [pieceId, ss] = mixedPieces('edge')[0];
+    const hidden = ss.find((s) => !vis.has(s.face))!;
+    const [m] = computeMarkers(model, cam, vis, { [hidden.id]: '#ff0000' }, [pieceId]);
+    const hull = convexHull(model.faces.filter((f) => vis.has(f.index)).flatMap((f) => f.verts.map((v) => cam.project(v))));
+    const cx = hull.reduce((s, p) => s + p[0], 0) / hull.length, cy = hull.reduce((s, p) => s + p[1], 0) / hull.length;
+    const pts = hidden.polygon.map((p) => cam.project(p));
+    const hx = pts.reduce((s, p) => s + p[0], 0) / pts.length, hy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    const diff = Math.atan2(m.y - cy, m.x - cx) - Math.atan2(hy - cy, hx - cx);
+    expect(Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)))).toBeLessThan(0.01);
+  });
+});

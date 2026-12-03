@@ -84,24 +84,14 @@ export function computeMarkers(
     const shown = sts.filter((s) => visible.has(s.face));
     const hidden = sts.filter((s) => !visible.has(s.face) && colors[s.id]);
     if (shown.length === 0 || hidden.length === 0) continue;
-    const anchor = cam.project(centroid3(shown.flatMap((s) => s.polygon)));
-    let dx = anchor[0] - c[0], dy = anchor[1] - c[1];
-    const len = Math.hypot(dx, dy) || 1;
-    dx /= len; dy /= len;
-    const dist = rayToHull(c, [dx, dy], hull) + gap + r;
-    const angle = Math.atan2(dy, dx);
-    // 同じピースに隠れたステッカーが2枚あるときは、接線方向に並べる。
-    // 並び順は、隠れたステッカーが実際にある側（投影した位置の角度）に合わせる
-    const wrap = (t: number) => Math.atan2(Math.sin(t), Math.cos(t));
-    const sideOf = (s: Sticker) => {
+    // それぞれの隠れたステッカーの真上（図の中心から見てそのステッカーがある向き）の、
+    // 輪郭のすぐ外に置く。エッジなら辺の中ほど、コーナーなら各ステッカーの位置になる
+    for (const s of hidden) {
       const p = cam.project(centroid3(s.polygon));
-      return wrap(Math.atan2(p[1] - c[1], p[0] - c[0]) - angle);
-    };
-    hidden.sort((s1, s2) => sideOf(s1) - sideOf(s2));
-    const step = (2 * r + gap / 2) / dist;
-    hidden.forEach((s, i) => {
-      items.push({ pieceId, stickerId: s.id, x: 0, y: 0, r, color: colors[s.id], angle: angle + (i - (hidden.length - 1) / 2) * step, dist });
-    });
+      const angle = Math.atan2(p[1] - c[1], p[0] - c[0]);
+      const dist = rayToHull(c, [Math.cos(angle), Math.sin(angle)], hull) + gap + r;
+      items.push({ pieceId, stickerId: s.id, x: 0, y: 0, r, color: colors[s.id], angle, dist });
+    }
   }
 
   // 重なりをほどく：角度順に並べ、近すぎるものを押し広げる
