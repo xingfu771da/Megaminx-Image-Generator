@@ -197,7 +197,7 @@ export function mountEditor(root: HTMLElement): void {
     el('p', { className: 'card-note', textContent: '保存した PNG には編集データが入っています。「PNGを読み込む」で開くと続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
   );
 
-  root.append(figure, toolbar, palette, fileCard, centers, markerCard, textCard, toast);
+  root.append(figure, toolbar, palette, centers, markerCard, textCard, fileCard, toast);
 
   const viewKind = (): ViewKind => (rotated ? 'custom' : preset);
 
