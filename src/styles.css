@@ -16,8 +16,9 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .dev-info { border: 1px solid #c7d2fe; border-radius: 10px; background: #fff; padding: 8px 16px; }
 .dev-info h2 { font-size: 15px; }
 .app-main { max-width: 560px; }
-.editor-figure { background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; aspect-ratio: 1; touch-action: none; user-select: none; -webkit-user-select: none; }
-.editor-figure svg { width: 100%; height: 100%; display: block; }
+.editor-figure { background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.editor-figure svg { width: 100%; height: auto; display: block; }
+.editor-figure .markers { pointer-events: none; }
 .editor-figure .cuts, .editor-figure .edges { pointer-events: none; }
 .editor-figure [data-id] { cursor: pointer; }
 .editor-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
@@ -39,3 +40,11 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .segmented button:first-child { border-left: none; }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 700; }
 .note { color: var(--muted); font-size: 13px; text-align: center; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 36px; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.text-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.text-field textarea { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; resize: vertical; }
+.text-field textarea:disabled { background: #fafaf9; color: #a8a29e; }
+.card-label { font-size: 13px; color: var(--muted); flex-shrink: 0; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #1c1917; color: #fff; font-size: 13px; padding: 10px 14px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: 90vw; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }

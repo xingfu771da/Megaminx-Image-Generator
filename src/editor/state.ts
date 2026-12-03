@@ -12,9 +12,18 @@ export interface PaintState {
   centerMode: CenterMode;
   /** 手動モードで塗るセンター（面の番号） */
   manualCenters: number[];
+  /** 補助マーカーを ON にしたピース（A-41） */
+  markers: string[];
 }
 
-export const emptyState = (): PaintState => ({ stickers: {}, centerMode: 'auto', manualCenters: [] });
+export const emptyState = (): PaintState => ({ stickers: {}, centerMode: 'auto', manualCenters: [], markers: [] });
+
+/** ピースの補助マーカーを切り替える。センターは対象外（裏側がないため） */
+export function toggleMarker(state: PaintState, pieceId: string): PaintState | null {
+  if (pieceId.startsWith('C')) return null;
+  const on = state.markers.includes(pieceId);
+  return { ...state, markers: on ? state.markers.filter((p) => p !== pieceId) : [...state.markers, pieceId] };
+}
 
 /** 道具：色で塗る、または消しゴム */
 export type Tool = { kind: 'color'; color: ColorKey } | { kind: 'eraser' };
@@ -43,10 +52,10 @@ export function setCenterMode(state: PaintState, mode: CenterMode): PaintState |
   return state.centerMode === mode ? null : { ...state, centerMode: mode };
 }
 
-/** 全リセット（センターのモードはそのまま） */
+/** 全リセット（センターのモードはそのまま。補助マーカーも消す） */
 export function clearAll(state: PaintState): PaintState | null {
-  if (Object.keys(state.stickers).length === 0 && state.manualCenters.length === 0) return null;
-  return { ...state, stickers: {}, manualCenters: [] };
+  if (Object.keys(state.stickers).length === 0 && state.manualCenters.length === 0 && state.markers.length === 0) return null;
+  return { ...state, stickers: {}, manualCenters: [], markers: [] };
 }
 
 /** 描画に使う色（ステッカー ID → 色の値） */

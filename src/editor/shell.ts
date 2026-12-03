@@ -26,7 +26,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   mountEditor(main);
   const p = document.createElement('p');
   p.className = 'note';
-  p.textContent = '開発中（M3：自由回転）。タップで塗る／ドラッグで回転。補助マーカーとPNG出力は次の段階で追加します。';
+  p.textContent = '開発中（M4：補助マーカーとテキスト）。PNG出力は次の段階で追加します。';
   main.append(p);
   if (opts.extra) main.append(opts.extra);
   root.append(header, main);
