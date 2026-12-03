@@ -2,7 +2,7 @@
  * 透視投影のカメラ（docs/rendering-spec.md の「カメラ」）。
  * 角度は度で持ち、試作（tools/prototype/render.py の Camera）と同じ式で投影する。
  */
-import { type Vec3, cross, dot, normalize, scale, sub, add, matVec, rotZ } from './vec';
+import { type Vec3, type Mat3, cross, dot, normalize, scale, sub, add, matVec, rotZ, identity } from './vec';
 
 export interface ViewParams {
   /** 真上から手前（-y）へ傾ける角度。負なら奥へ傾ける */
@@ -35,7 +35,10 @@ export class Camera {
   readonly up: Vec3;
   readonly focal: number;
 
-  constructor(readonly view: ViewParams, readonly size = 1200, zoom = ZOOM) {
+  /**
+   * @param rot 図全体にかける回転（ドラッグでの自由回転）。省略時は回転なし
+   */
+  constructor(readonly view: ViewParams, readonly size = 1200, zoom = ZOOM, readonly rot: Mat3 = identity()) {
     const t = rad(view.tilt);
     const Rz = rotZ(rad(view.yaw));
     const d = matVec(Rz, [0, -Math.sin(t), Math.cos(t)]);
@@ -54,13 +57,13 @@ export class Camera {
 
   /** 3 次元の点を画面の座標（左上が原点、0〜size）にする */
   project(p: Vec3): [number, number] {
-    const r = sub(p, this.pos);
+    const r = sub(matVec(this.rot, p), this.pos);
     const z = dot(r, this.fwd);
     return [this.size / 2 + (this.focal * dot(r, this.right)) / z, this.size / 2 - (this.focal * dot(r, this.up)) / z];
   }
 
   /** 面がカメラの方を向いているか */
   faces(center: Vec3, normal: Vec3): boolean {
-    return dot(sub(this.pos, center), normal) > 1e-6;
+    return dot(sub(this.pos, matVec(this.rot, center)), matVec(this.rot, normal)) > 1e-6;
   }
 }

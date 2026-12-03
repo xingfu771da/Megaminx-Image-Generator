@@ -3,7 +3,8 @@
  * 順序：ステッカーを塗る → カット線（太線）→ 面の辺（細線）
  */
 import type { MegaminxModel } from './geometry';
-import { Camera, type ViewParams } from './camera';
+import { Camera, ZOOM, type ViewParams } from './camera';
+import type { Mat3 } from './vec';
 
 /** 未塗装色（C-11） */
 export const UNPAINTED = '#6e6e6e';
@@ -14,6 +15,8 @@ const THIN_AT_1200 = 5;
 
 export interface RenderOptions {
   view: ViewParams;
+  /** 図全体にかける回転（自由回転） */
+  rot?: Mat3;
   /** 画像の一辺（px） */
   size?: number;
   /** ステッカー ID（例 "3:e2"）→ 色。無いものは未塗装色 */
@@ -33,7 +36,7 @@ export function visibleFaces(model: MegaminxModel, cam: Camera): number[] {
 
 export function renderSvg(model: MegaminxModel, opts: RenderOptions): string {
   const size = opts.size ?? 1200;
-  const cam = new Camera(opts.view, size);
+  const cam = new Camera(opts.view, size, ZOOM, opts.rot);
   const vis = new Set(visibleFaces(model, cam));
   const k = size / 1200;
   const colors = opts.colors ?? {};

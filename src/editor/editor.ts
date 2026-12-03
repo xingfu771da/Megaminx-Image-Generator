@@ -3,7 +3,8 @@
  * 図・視点の切り替え・元に戻す／やり直し・パレット・センターのモード。
  */
 import { buildMegaminx } from '../core/geometry';
-import { VIEW_PRESETS, type PresetName } from '../core/camera';
+import { Camera, VIEW_PRESETS, type PresetName } from '../core/camera';
+import { identity, matMul, orthonormalize, rotAxis, type Mat3 } from '../core/vec';
 import { renderSvg } from '../core/render';
 import { COLOR_LABELS, DEFAULT_HEX, PALETTE, faceColors, type ColorKey } from '../core/scheme';
 import { UNPAINTED } from '../core/render';
@@ -24,23 +25,53 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export function mountEditor(root: HTMLElement): void {
   const history = new History<PaintState>(emptyState());
   let preset: PresetName = 'top';
+  /** 自由回転（プリセットを選ぶと回転なしに戻る） */
+  let rot: Mat3 = identity();
+  let rotated = false;
   let tool: Tool = { kind: 'color', color: 'red' };
   const hex = { ...DEFAULT_HEX };
 
   // 図
   const figure = el('div', { className: 'editor-figure' });
   figure.setAttribute('role', 'img');
-  figure.setAttribute('aria-label', 'メガミンクスの図。ステッカーをタップすると色を塗れます');
-  figure.addEventListener('click', (ev) => {
-    const target = ev.target as Element | null;
-    const id = target?.closest('[data-id]')?.getAttribute('data-id');
-    if (!id) return;
-    commit(tapSticker(history.value, id, tool));
+  figure.setAttribute('aria-label', 'メガミンクスの図。タップで色を塗り、ドラッグで回転します');
+  // タップで塗る／ドラッグで回す（A-30）。動きが小さければタップとみなす
+  const DRAG_THRESHOLD = 6;
+  let drag: { id: number; x: number; y: number; moved: boolean; startRot: Mat3 } | null = null;
+  let frame = 0;
+  figure.addEventListener('pointerdown', (ev) => {
+    if (drag) return;
+    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: false, startRot: rot };
+    figure.setPointerCapture(ev.pointerId);
   });
+  figure.addEventListener('pointermove', (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    // 図の幅いっぱいのドラッグで 180° 回る
+    const k = Math.PI / figure.clientWidth;
+    const cam = new Camera(VIEW_PRESETS[preset]);
+    const r = matMul(rotAxis(cam.right, dy * k), rotAxis(cam.up, dx * k));
+    rot = orthonormalize(matMul(r, drag.startRot));
+    rotated = true;
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); });
+  });
+  const endPointer = (ev: PointerEvent) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const wasDrag = drag.moved;
+    drag = null;
+    if (wasDrag || ev.type === 'pointercancel') return;
+    const target = document.elementFromPoint(ev.clientX, ev.clientY);
+    const id = target?.closest('[data-id]')?.getAttribute('data-id');
+    if (id) commit(tapSticker(history.value, id, tool));
+  };
+  figure.addEventListener('pointerup', endPointer);
+  figure.addEventListener('pointercancel', endPointer);
 
   // 視点と履歴
   const presetButtons = (['top', 'persp'] as PresetName[]).map((name) =>
-    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '上面図' : '斜視図', onclick: () => { preset = name; draw(); } }),
+    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '上面図' : '斜視図', onclick: () => { preset = name; rot = identity(); rotated = false; draw(); } }),
   );
   const undoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↶', title: '元に戻す', onclick: () => { history.undo(); draw(); } });
   undoBtn.setAttribute('aria-label', '元に戻す');
@@ -89,8 +120,8 @@ export function mountEditor(root: HTMLElement): void {
 
   function draw(): void {
     const st = history.value;
-    figure.innerHTML = renderSvg(model, { view: VIEW_PRESETS[preset], colors: resolveColors(st, model, faceColor, hex) });
-    presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'top' : 'persp') === preset)));
+    figure.innerHTML = renderSvg(model, { view: VIEW_PRESETS[preset], rot, colors: resolveColors(st, model, faceColor, hex) });
+    presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!rotated && (i === 0 ? 'top' : 'persp') === preset)));
     undoBtn.disabled = !history.canUndo;
     redoBtn.disabled = !history.canRedo;
     swatches.forEach((b) => b.setAttribute('aria-pressed', String(tool.kind === 'color' && tool.color === b.dataset.color)));

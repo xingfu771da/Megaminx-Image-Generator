@@ -42,3 +42,22 @@ export function rotTo(a: Vec3, b: Vec3): Mat3 {
     [0, 1, 2].map((j) => (i === j ? 1 : 0) + vx[i][j] + vx2[i][j] * k),
   ) as Mat3;
 }
+
+/** 軸 axis（単位ベクトル）まわりに角度 t（ラジアン）回す回転 */
+export function rotAxis(axis: Vec3, t: number): Mat3 {
+  const [x, y, z] = axis;
+  const c = Math.cos(t), s = Math.sin(t), C = 1 - c;
+  return [
+    [c + x * x * C, x * y * C - z * s, x * z * C + y * s],
+    [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+    [z * x * C - y * s, z * y * C + x * s, c + z * z * C],
+  ];
+}
+
+/** 数値誤差で歪んだ回転行列を直交に戻す（ドラッグを繰り返したときのため） */
+export function orthonormalize(m: Mat3): Mat3 {
+  const x = normalize(m[0]);
+  const y0 = m[1];
+  const y = normalize(sub(y0, scale(x, dot(x, y0))));
+  return [x, y, cross(x, y)];
+}
