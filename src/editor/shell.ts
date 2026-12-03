@@ -2,8 +2,8 @@
  * 画面の外枠。作成・一覧・設定を画面下のタブで切り替える。
  */
 import type { DiagramDoc } from '../core/document';
-import { mountEditor } from './editor';
-import { mountGallery } from './gallery';
+import { mountEditor, type EditorExtHost, type EditorExtension } from './editor';
+import { mountGallery, type GalleryExtHost, type GalleryExtension } from './gallery';
 import { mountSettings } from './settings';
 import { Gallery, browserStorage, loadSettings, saveSettings } from './store';
 import { createToast, el } from './ui';
@@ -12,6 +12,11 @@ export interface ShellOptions {
   edition: 'dev' | 'release';
   /** Dev 版だけで表示する追加情報（設定画面のいちばん下） */
   extra?: HTMLElement;
+  /** Dev 版だけの部品（Release 版では渡さない） */
+  extensions?: {
+    editor?: (host: EditorExtHost, allDocs: () => DiagramDoc[]) => EditorExtension;
+    gallery?: (host: GalleryExtHost) => GalleryExtension;
+  };
 }
 
 type Tab = 'editor' | 'gallery' | 'settings';
@@ -46,6 +51,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
     onChange: putDoc,
     onImport: (docs) => docs.forEach(putDoc),
     toast: toast.show,
+    ...(opts.extensions?.editor ? { extension: (host: EditorExtHost) => opts.extensions!.editor!(host, () => gallery.list()) } : {}),
   });
 
   const galleryView = mountGallery(views.gallery, {
@@ -57,6 +63,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
     importPng: () => { show('editor'); views.editor.querySelector<HTMLInputElement>('input[type=file]')?.click(); },
     newDiagram: () => { editor.newDiagram(); show('editor'); },
     toast: toast.show,
+    ...(opts.extensions?.gallery ? { extension: opts.extensions.gallery } : {}),
   });
 
   const settingsView = mountSettings(views.settings, {

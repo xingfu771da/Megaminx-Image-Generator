@@ -7,5 +7,5 @@
 export const DEV_ONLY_MARKER = 'MIG-DEV-ONLY-7f3a';
 
 export function devFeatures(): { marker: string; features: string[] } {
-  return { marker: DEV_ONLY_MARKER, features: ['タグ付け', 'タグ絞り込み', 'ライブラリ（第2段階）'] };
+  return { marker: DEV_ONLY_MARKER, features: ['タグ付け（作成画面）', 'タグで絞り込み（一覧）', 'ライブラリ（第2段階で追加予定）'] };
 }

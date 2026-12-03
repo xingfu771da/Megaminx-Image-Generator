@@ -27,6 +27,19 @@ export interface EditorContext {
   /** PNG を読み込んだとき（一覧に追加する） */
   onImport(docs: DiagramDoc[]): void;
   toast(msg: string, action?: { label: string; run: () => void }): void;
+  extension?: (host: EditorExtHost) => EditorExtension;
+}
+
+/** 作成画面に足す欄（Dev のタグ欄など）。データは保存データの追加項目として持つ */
+export interface EditorExtHost {
+  get(key: string): unknown;
+  /** 値を変える（undefined で項目ごと消す）。一覧への保管も行う */
+  set(key: string, value: unknown): void;
+}
+export interface EditorExtension {
+  node: HTMLElement;
+  /** 図を開いたとき・新規作成したとき */
+  load(doc: DiagramDoc): void;
 }
 
 export interface EditorApi {
@@ -190,7 +203,16 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     el('p', { className: 'card-note', textContent: '作った図は「一覧」に自動で保管されます。保存した PNG には編集データが入っていて、「PNGを読み込む」で続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
   );
 
-  root.append(figure, toolbar, palette, centers, markerCard, textCard, fileCard);
+  const ext = ctx.extension?.({
+    get: (key) => meta.extra[key],
+    set: (key, value) => {
+      if (value === undefined) delete meta.extra[key]; else meta.extra[key] = value;
+      changed();
+    },
+  });
+
+  root.append(figure, toolbar, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard);
+  ext?.load(currentDoc());
 
   function currentDoc(): DiagramDoc {
     const st = history.value;
@@ -280,6 +302,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     rotated = isRotated(doc);
     Object.assign(texts, t);
     syncInputs();
+    ext?.load(doc);
     draw();
   }
 
@@ -290,6 +313,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     preset = 'top'; rot = identity(); rotated = false;
     Object.assign(texts, { topOn: true, top: '', bottomOn: false, bottom: '', size: s.textSize });
     syncInputs();
+    ext?.load(currentDoc());
     draw();
     if (!opts.quiet) ctx.toast('新しい図を作成しました');
   }

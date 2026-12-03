@@ -1,12 +1,13 @@
 import './styles.css';
 import { mountShell } from './editor/shell';
 import { devFeatures } from './dev';
+import { tagEditor, tagFilter } from './dev/tagUi';
 
 const info = devFeatures();
 const extra = document.createElement('section');
 extra.className = 'card dev-info';
 extra.dataset.marker = info.marker;
-extra.innerHTML = '<h2>Dev 版だけの機能（予定）</h2>';
+extra.innerHTML = '<h2>Dev 版だけの機能</h2>';
 const ul = document.createElement('ul');
 for (const f of info.features) {
   const li = document.createElement('li');
@@ -15,4 +16,8 @@ for (const f of info.features) {
 }
 extra.append(ul);
 
-mountShell(document.getElementById('app')!, { edition: 'dev', extra });
+mountShell(document.getElementById('app')!, {
+  edition: 'dev',
+  extra,
+  extensions: { editor: tagEditor, gallery: tagFilter },
+});

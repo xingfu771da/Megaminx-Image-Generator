@@ -21,6 +21,24 @@ export interface GalleryContext {
   importPng(): void;
   newDiagram(): void;
   toast(msg: string, action?: { label: string; run: () => void }): void;
+  extension?: (host: GalleryExtHost) => GalleryExtension;
+}
+
+/** 一覧に足す部品（Dev のタグ絞り込みなど） */
+export interface GalleryExtHost {
+  docs(): DiagramDoc[];
+  /** 絞り込みが変わったとき */
+  changed(): void;
+}
+export interface GalleryExtension {
+  /** 一覧の上に置く部品 */
+  node: HTMLElement;
+  /** 表示する図か */
+  filter(doc: DiagramDoc): boolean;
+  /** 各図の下に添える表示 */
+  decorate(doc: DiagramDoc): Node | null;
+  /** 一覧を描き直す前に呼ぶ */
+  refresh(): void;
 }
 
 export interface GalleryApi {
@@ -39,7 +57,7 @@ export function mountGallery(root: HTMLElement, ctx: GalleryContext): GalleryApi
   const head = el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, importBtn, newBtn));
 
   const selectAllBtn = el('button', { type: 'button', className: 'btn', onclick: () => {
-    const docs = ctx.gallery.list();
+    const docs = visibleDocs();
     if (selected.size === docs.length) selected.clear(); else docs.forEach((d) => selected.add(d.id));
     refresh();
   } });
@@ -52,7 +70,10 @@ export function mountGallery(root: HTMLElement, ctx: GalleryContext): GalleryApi
   const empty = el('p', { className: 'gallery-empty', textContent: 'まだ図がありません。「作成」で色を塗ると、ここに自動で保管されます。' });
   const note = el('p', { className: 'card-note', textContent: '図はこの端末のブラウザ内に保管されます。ブラウザのデータを消すと一覧も消えるので、残したい図は PNG で保存してください。図をタップすると作成画面で開きます。' });
 
-  root.append(head, actions, grid, empty, note);
+  const ext = ctx.extension?.({ docs: () => ctx.gallery.list(), changed: () => refresh() });
+  const filteredOut = el('p', { className: 'gallery-empty' });
+
+  root.append(head, ...(ext ? [ext.node] : []), actions, grid, empty, filteredOut, note);
 
   function thumb(doc: DiagramDoc): string {
     const key = `${doc.id}|${doc.updatedAt}|${JSON.stringify(ctx.settings)}`;
@@ -69,10 +90,16 @@ export function mountGallery(root: HTMLElement, ctx: GalleryContext): GalleryApi
   }
 
   function refresh(): void {
-    const docs = ctx.gallery.list();
-    for (const id of [...selected]) if (!ctx.gallery.has(id)) selected.delete(id);
-    title.textContent = `作成画像一覧（${docs.length}）`;
-    empty.hidden = docs.length > 0;
+    ext?.refresh();
+    const all = ctx.gallery.list();
+    const docs = ext ? all.filter((d) => ext.filter(d)) : all;
+    const shown = new Set(docs.map((d) => d.id));
+    // 絞り込みで見えなくなった図は選択から外す（見えない図をまとめて消さないため）
+    for (const id of [...selected]) if (!shown.has(id)) selected.delete(id);
+    title.textContent = docs.length === all.length ? `作成画像一覧（${all.length}）` : `作成画像一覧（${docs.length}／${all.length}）`;
+    empty.hidden = all.length > 0;
+    filteredOut.hidden = !(all.length > 0 && docs.length === 0);
+    filteredOut.textContent = '絞り込みに合う図がありません。';
     actions.hidden = docs.length === 0;
     const n = selected.size;
     selectAllBtn.textContent = n === docs.length && n > 0 ? '選択解除' : 'すべて選択';
@@ -94,11 +121,18 @@ export function mountGallery(root: HTMLElement, ctx: GalleryContext): GalleryApi
         el('div', { className: 'gallery-name', textContent: displayName(doc) }),
         el('div', { className: 'gallery-date', textContent: `更新 ${shortDate(new Date(doc.updatedAt))}` }),
       );
+      const extra = ext?.decorate(doc);
+      if (extra) item.append(extra);
       if (doc.id === current) item.append(el('span', { className: 'gallery-badge', textContent: '編集中' }));
       item.classList.toggle('selected', selected.has(doc.id));
       return item;
     }));
     if (thumbCache.size > 300) thumbCache.clear();
+  }
+
+  function visibleDocs(): DiagramDoc[] {
+    const all = ctx.gallery.list();
+    return ext ? all.filter((d) => ext.filter(d)) : all;
   }
 
   function selectedDocs(): DiagramDoc[] {
