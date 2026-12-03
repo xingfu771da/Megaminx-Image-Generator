@@ -5,7 +5,10 @@
 import { buildMegaminx } from '../core/geometry';
 import { Camera, VIEW_PRESETS, type PresetName } from '../core/camera';
 import { identity, matMul, orthonormalize, rotAxis, type Mat3 } from '../core/vec';
-import { renderSvg, type TextSize } from '../core/render';
+import { render, type TextSize } from '../core/render';
+import { FORMAT_VERSION, newId, DocError, type DiagramDoc } from '../core/document';
+import { baseFileName, defaultFileName, uniqueFileNames, type ViewKind } from '../core/fileName';
+import { svgToPng, embedDoc, extractDoc, savePng } from './exportPng';
 import { COLOR_LABELS, DEFAULT_HEX, PALETTE, faceColors, type ColorKey } from '../core/scheme';
 import { UNPAINTED } from '../core/render';
 import {
@@ -34,6 +37,8 @@ export function mountEditor(root: HTMLElement): void {
   let showMarkers = true;
   /** 上下のテキスト（A-50〜A-52）。元に戻すの対象外 */
   const texts = { topOn: true, top: '', bottomOn: false, bottom: '', size: 'medium' as TextSize };
+  /** 図の身元（A-60, A-61）と、読み込んだデータのうちこのアプリが知らない項目（C-22） */
+  let meta = { id: newId(), createdAt: new Date(), fileName: '', extra: {} as Record<string, unknown> };
 
   // 図
   const figure = el('div', { className: 'editor-figure' });
@@ -142,11 +147,13 @@ export function mountEditor(root: HTMLElement): void {
   );
 
   // 上下のテキスト
+  const textInputs: (() => void)[] = [];
   const textArea = (key: 'top' | 'bottom', label: string) => {
     const on = key === 'top' ? 'topOn' : 'bottomOn';
     const cb = el('input', { type: 'checkbox', checked: texts[on], onchange: () => { texts[on] = cb.checked; ta.disabled = !cb.checked; draw(); } });
     const ta = el('textarea', { rows: 2, value: texts[key], placeholder: `${label}に入れる文字（改行できます）`, disabled: !texts[on], oninput: () => { texts[key] = ta.value; draw(); } });
     ta.setAttribute('aria-label', `${label}のテキスト`);
+    textInputs.push(() => { cb.checked = texts[on]; ta.value = texts[key]; ta.disabled = !texts[on]; });
     return el('div', { className: 'text-field' }, el('label', { className: 'check' }, cb, el('span', { textContent: `${label}にテキストを入れる` })), ta);
   };
   const sizes: [TextSize, string][] = [['small', '小'], ['medium', '中'], ['large', '大']];
@@ -166,7 +173,122 @@ export function mountEditor(root: HTMLElement): void {
     toastTimer = window.setTimeout(() => toast.classList.remove('show'), 2600);
   };
 
-  root.append(figure, toolbar, palette, centers, markerCard, textCard, toast);
+  // ファイル名・出力・読み込み（A-61, A-71〜A-76）
+  const nameInput = el('input', { type: 'text', oninput: () => { meta.fileName = nameInput.value; } });
+  nameInput.setAttribute('aria-label', 'ファイル名（任意）');
+  const sizeSelect = el('select', {}, ...[1200, 800, 600].map((n) => el('option', { value: String(n), textContent: `${n}×${n}` })));
+  sizeSelect.setAttribute('aria-label', '出力サイズ');
+  const ruleSelect = el('select', {},
+    el('option', { value: 'asIs', textContent: 'そのまま' }),
+    el('option', { value: 'withView', textContent: 'ファイル名_視点' }),
+    el('option', { value: 'withDate', textContent: '日付_ファイル名' }));
+  ruleSelect.setAttribute('aria-label', 'ファイル名の付け方');
+  const fileInput = el('input', { type: 'file', accept: 'image/png', hidden: true, onchange: () => { void importFile(); } });
+  const saveBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNGで保存', onclick: () => { void exportPng(); } });
+  const loadBtn = el('button', { type: 'button', className: 'btn', textContent: 'PNGを読み込む', onclick: () => fileInput.click() });
+  const newBtn = el('button', { type: 'button', className: 'btn', textContent: '新規作成', onclick: () => newDiagram() });
+  const fileCard = el('section', { className: 'card' },
+    el('div', { className: 'card-head' }, el('h2', { textContent: '保存' })),
+    el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: 'ファイル名（任意）' }), nameInput),
+    el('div', { className: 'field-row' },
+      el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: '出力サイズ' }), sizeSelect),
+      el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: '名前の付け方' }), ruleSelect)),
+    el('div', { className: 'button-row' }, saveBtn, loadBtn, newBtn, fileInput),
+    el('p', { className: 'card-note', textContent: '保存した PNG には編集データが入っています。「PNGを読み込む」で開くと続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
+  );
+
+  root.append(figure, toolbar, fileCard, palette, centers, markerCard, textCard, toast);
+
+  const viewKind = (): ViewKind => (rotated ? 'custom' : preset);
+
+  function currentDoc(): DiagramDoc {
+    const st = history.value;
+    return {
+      ...meta.extra,
+      formatVersion: FORMAT_VERSION,
+      id: meta.id,
+      ...(meta.fileName.trim() ? { fileName: meta.fileName.trim() } : {}),
+      stickers: st.stickers,
+      centerMode: st.centerMode,
+      manualCenters: st.manualCenters,
+      markers: st.markers,
+      view: { preset, rot },
+      texts: { ...texts },
+      scheme: { ...hex },
+      createdAt: meta.createdAt.toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function renderOpts(size = 1200) {
+    const st = history.value;
+    return {
+      view: VIEW_PRESETS[preset],
+      rot,
+      size,
+      colors: resolveColors(st, model, faceColor, hex),
+      markers: showMarkers ? st.markers : [],
+      texts: { top: texts.topOn ? texts.top : '', bottom: texts.bottomOn ? texts.bottom : '', size: texts.size },
+    };
+  }
+
+  async function exportPng(): Promise<void> {
+    saveBtn.disabled = true;
+    try {
+      const out = render(model, { ...renderOpts(Number(sizeSelect.value)), background: '#ffffff' });
+      const png = embedDoc(await svgToPng(out.svg, out.width, out.height), currentDoc());
+      const base = baseFileName({ fileName: meta.fileName, id: meta.id, createdAt: meta.createdAt, view: viewKind() }, ruleSelect.value as 'asIs');
+      const [name] = uniqueFileNames([base]);
+      const result = await savePng(png, name);
+      if (result !== 'cancelled') showToast(`${name} を保存しました`);
+    } catch (e) {
+      showToast(`保存できませんでした：${(e as Error).message}`);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  }
+
+  async function importFile(): Promise<void> {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    try {
+      const doc = extractDoc(new Uint8Array(await file.arrayBuffer()));
+      loadDoc(doc);
+      showToast(`${file.name} を読み込みました`);
+    } catch (e) {
+      showToast(e instanceof DocError ? e.message : `読み込めませんでした：${(e as Error).message}`);
+    }
+  }
+
+  function loadDoc(doc: DiagramDoc): void {
+    const { formatVersion: _v, id, fileName, stickers, centerMode, manualCenters, markers, view, texts: t, scheme: _s, createdAt, updatedAt: _u, ...extra } = doc;
+    meta = { id, createdAt: new Date(createdAt), fileName: fileName ?? '', extra };
+    history.reset({ stickers, centerMode, manualCenters, markers });
+    preset = view.preset;
+    rot = view.rot;
+    rotated = !rot.every((row, i) => row.every((x, j) => Math.abs(x - (i === j ? 1 : 0)) < 1e-9));
+    Object.assign(texts, t);
+    syncInputs();
+    draw();
+  }
+
+  function newDiagram(): void {
+    meta = { id: newId(), createdAt: new Date(), fileName: '', extra: {} };
+    history.reset(emptyState());
+    preset = 'top'; rot = identity(); rotated = false;
+    Object.assign(texts, { topOn: true, top: '', bottomOn: false, bottom: '', size: 'medium' });
+    syncInputs();
+    draw();
+    showToast('新しい図を作成しました');
+  }
+
+  function syncInputs(): void {
+    nameInput.value = meta.fileName;
+    nameInput.placeholder = `空欄なら ${defaultFileName(meta.createdAt, meta.id)}`;
+    textInputs.forEach((f) => f());
+  }
+  syncInputs();
 
   function flipMarker(piece: string): void {
     const next = toggleMarker(history.value, piece);
@@ -184,13 +306,7 @@ export function mountEditor(root: HTMLElement): void {
 
   function draw(): void {
     const st = history.value;
-    figure.innerHTML = renderSvg(model, {
-      view: VIEW_PRESETS[preset],
-      rot,
-      colors: resolveColors(st, model, faceColor, hex),
-      markers: showMarkers ? st.markers : [],
-      texts: { top: texts.topOn ? texts.top : '', bottom: texts.bottomOn ? texts.bottom : '', size: texts.size },
-    });
+    figure.innerHTML = render(model, renderOpts()).svg;
     sizeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(sizes[i][0] === texts.size)));
     presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!rotated && (i === 0 ? 'top' : 'persp') === preset)));
     undoBtn.disabled = !history.canUndo;

@@ -26,7 +26,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   mountEditor(main);
   const p = document.createElement('p');
   p.className = 'note';
-  p.textContent = '開発中（M4：補助マーカーとテキスト）。PNG出力は次の段階で追加します。';
+  p.textContent = '開発中（M5：PNGの保存と読み込み）。作成画像一覧は次の段階で追加します。';
   main.append(p);
   if (opts.extra) main.append(opts.extra);
   root.append(header, main);

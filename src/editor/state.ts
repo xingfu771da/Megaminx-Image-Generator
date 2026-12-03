@@ -81,6 +81,8 @@ export class History<T> {
   constructor(private current: T, private readonly limit = 200) {}
 
   get value(): T { return this.current; }
+  /** 履歴を捨てて、新しい値から始める（新規作成や読み込みのとき） */
+  reset(value: T): void { this.current = value; this.past = []; this.future = []; }
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
 

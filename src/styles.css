@@ -48,3 +48,9 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .card-label { font-size: 13px; color: var(--muted); flex-shrink: 0; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #1c1917; color: #fff; font-size: 13px; padding: 10px 14px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: 90vw; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.btn-primary:disabled { opacity: 0.6; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; flex: 1; min-width: 0; }
+.field input, .field select { font: inherit; font-size: 14px; min-height: 38px; padding: 0 8px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
+.field-row { display: flex; gap: 8px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 6px; }
