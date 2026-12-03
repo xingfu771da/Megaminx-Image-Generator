@@ -90,7 +90,14 @@ export function computeMarkers(
     dx /= len; dy /= len;
     const dist = rayToHull(c, [dx, dy], hull) + gap + r;
     const angle = Math.atan2(dy, dx);
-    // 同じピースに隠れたステッカーが2枚あるときは、接線方向に並べる
+    // 同じピースに隠れたステッカーが2枚あるときは、接線方向に並べる。
+    // 並び順は、隠れたステッカーが実際にある側（投影した位置の角度）に合わせる
+    const wrap = (t: number) => Math.atan2(Math.sin(t), Math.cos(t));
+    const sideOf = (s: Sticker) => {
+      const p = cam.project(centroid3(s.polygon));
+      return wrap(Math.atan2(p[1] - c[1], p[0] - c[0]) - angle);
+    };
+    hidden.sort((s1, s2) => sideOf(s1) - sideOf(s2));
     const step = (2 * r + gap / 2) / dist;
     hidden.forEach((s, i) => {
       items.push({ pieceId, stickerId: s.id, x: 0, y: 0, r, color: colors[s.id], angle: angle + (i - (hidden.length - 1) / 2) * step, dist });

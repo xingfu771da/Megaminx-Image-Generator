@@ -70,3 +70,36 @@ describe('上下のテキスト（A-50〜A-52）', () => {
     expect(render(model, { view: VIEW_PRESETS.top, texts: { bottom: '<b>&' } }).svg).toContain('&lt;b&gt;&amp;');
   });
 });
+
+describe('補助マーカーの並び順', () => {
+  it('隠れたステッカーが2枚のとき、実際にある側の順に並ぶ', () => {
+    let checked = 0;
+    for (const view of [VIEW_PRESETS.top, VIEW_PRESETS.persp]) {
+      const c2 = new Camera(view);
+      const v2 = new Set(visibleFaces(model, c2));
+      const by = new Map<string, typeof model.stickers>();
+      for (const s of model.stickers) if (s.pieceType === 'corner') by.set(s.pieceId, [...(by.get(s.pieceId) ?? []), s]);
+      for (const [pieceId, ss] of by) {
+        const hidden = ss.filter((s) => !v2.has(s.face));
+        if (hidden.length !== 2 || hidden.length === ss.length) continue;
+        const colors = { [hidden[0].id]: '#111111', [hidden[1].id]: '#222222' };
+        const ms = computeMarkers(model, c2, v2, colors, [pieceId]);
+        expect(ms).toHaveLength(2);
+        // 図の中心から見た角度の順が、ステッカーとマーカーで一致すること
+        const hull = convexHull(model.faces.filter((f) => v2.has(f.index)).flatMap((f) => f.verts.map((v) => c2.project(v))));
+        const cx = hull.reduce((s, p) => s + p[0], 0) / hull.length, cy = hull.reduce((s, p) => s + p[1], 0) / hull.length;
+        const ang = (x: number, y: number) => Math.atan2(y - cy, x - cx);
+        const cen = (s: (typeof ss)[number]) => {
+          const pts = s.polygon.map((p) => c2.project(p));
+          return [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+        };
+        const [a0, a1] = hidden.map((s) => { const [x, y] = cen(s); return ang(x, y); });
+        const m0 = ms.find((m) => m.stickerId === hidden[0].id)!, m1 = ms.find((m) => m.stickerId === hidden[1].id)!;
+        const ds = Math.sin(a1 - a0), dm = Math.sin(ang(m1.x, m1.y) - ang(m0.x, m0.y));
+        expect(Math.sign(dm)).toBe(Math.sign(ds));
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
