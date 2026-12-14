@@ -111,7 +111,7 @@ export function flattenTree(nodes: TreeNode[], depth = 0): { id: string; depth: 
 /** 樹形図の目次（B-22）：枝を線でつないだ 1 列。多いときは 60 行ずつのページに分ける */
 export function overviewTree(nodes: TreeNode[], get: (id: string) => LibEntry, o: OverviewOptions): OverviewPage[] {
   const rows = flattenTree(nodes);
-  const rowH = 130, thumb = 116, indent = 56, top = 100, side = 40;
+  const rowH = 130, thumb = 116, indent = 80, top = 100, side = 40;
   const maxDepth = rows.reduce((m, r) => Math.max(m, r.depth), 0);
   const width = Math.max(1000, side * 2 + maxDepth * indent + thumb + 520);
   const pages: OverviewPage[] = [];
@@ -124,7 +124,8 @@ export function overviewTree(nodes: TreeNode[], get: (id: string) => LibEntry, o
       const x = side + r.depth * indent;
       const y = top + i * rowH;
       const out: string[] = [];
-      if (r.depth > 0) out.push(`<path d="M${x - indent / 2} ${y - rowH / 2} V${y + thumb / 2} H${x - 4}" fill="none" stroke="#a8a29e" stroke-width="2"/>`);
+      // 親（1 つ左の段）の図の真下から、この図の左までを線でつなぐ
+      if (r.depth > 0) out.push(`<path d="M${x - indent + thumb / 2} ${y - rowH + thumb + 4} V${y + thumb / 2} H${x - 4}" fill="none" stroke="#a8a29e" stroke-width="2"/>`);
       out.push(placeSvg(renderDoc(e.doc, o.settings, 300).svg, x, y, thumb, thumb));
       out.push(`<text x="${x + thumb + 16}" y="${y + 44}" font-size="22" font-weight="700" fill="#1c1917">${esc(entryName(e))}</text>`);
       const marks = [r.node.otherParents ? 'ほかにも親あり' : '', r.node.unknownParent ? '不明な親あり' : ''].filter(Boolean).join('・');
