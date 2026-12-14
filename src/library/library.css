@@ -68,3 +68,5 @@
 .lib-org-row .check { margin: 0; }
 .lib-org-row select { font: inherit; font-size: 14px; min-height: 36px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
 .lib-org-sub { font-size: 14px; margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #e7e5e4; }
+.lib-folder-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; }
+.lib-folder-row .card-note { margin: 0; }

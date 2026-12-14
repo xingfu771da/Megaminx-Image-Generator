@@ -58,3 +58,21 @@ describe('ライブラリの絞り込みと並べ替え', () => {
     expect(names({ text: 'oll' })).toEqual(['OLL-1']);
   });
 });
+
+describe('共有フォルダ用の記録', () => {
+  it('読み込んだ版・フォルダの中の道筋・保存した道筋が残る', () => {
+    const st = new Mem();
+    const lib = new Library(st, 'mig.next.');
+    lib.add([{ ...e('a', 'S2L/a.png'), inFolder: true }]);
+    expect(lib.get('a')).toMatchObject({ base: '2026-12-01T00:00:00Z', inFolder: true });
+    const changed = { ...lib.get('a')!.doc, memo: 'x', updatedAt: '2026-12-02T00:00:00Z' };
+    lib.update(changed);
+    expect(lib.get('a')).toMatchObject({ dirty: true, base: '2026-12-01T00:00:00Z' });
+    lib.update({ ...e('n', '').doc });
+    lib.markSaved(['a', 'n'], new Map([['a', 'S2L/a.png'], ['n', 'n.png']]));
+    const again = new Library(st, 'mig.next.');
+    expect(again.get('a')).toMatchObject({ base: '2026-12-02T00:00:00Z', inFolder: true, source: 'S2L/a.png' });
+    expect(again.get('a')!.dirty).toBeUndefined();
+    expect(again.get('n')).toMatchObject({ source: 'n.png', inFolder: true });
+  });
+});

@@ -3,6 +3,7 @@
  * L1：複数の PNG・フォルダの読み込み（B-01）、タグ・文字での絞り込みと並べ替え（B-10）、作成画面で開く（B-15）。
  * L2：親の指定（B-11）、派生を作成（B-12）、樹形図（B-13）、不明な親（B-14）、メモの編集、変えた図の保存。
  * L3：整理して書き出し（タグごとのフォルダ B-20、名前の一括変更 B-21、目次 B-22、公開用 B-24）。
+ * L4：共有フォルダ（PC の同期フォルダ）を直接読み書き（B-02）。
  * PC：左にタグ、中央に一覧（または樹形図）、右に選んだ図の詳細。スマホ：タグは横並び、詳細は画面いっぱいに重ねて表示。
  */
 import { newId, type DiagramDoc } from '../core/document';
@@ -17,6 +18,7 @@ import { el } from '../editor/ui';
 import { docTags, filterOptions } from '../dev/tags';
 import './library.css';
 import { Library, UNTAGGED, entryName, queryLibrary, type LibEntry, type LibQuery } from './store';
+import { EXPORT_FOLDER_PREFIX, ensurePermission, folderSupported, freePath, pickFolder, readFileAt, recallFolder, rememberFolder, scanPngs, writeFileAt, type DirHandle } from './folder';
 import { overviewList, overviewTree, planExport, printPage } from './organize';
 import { buildTree, descendants, parentsOf, relationLabel, relations, type Relations, type TreeNode } from './relations';
 
@@ -39,16 +41,20 @@ function download(bytes: Uint8Array, name: string, type: string): void {
 }
 
 export function libraryTab(prefix: string) {
-  return (host: ExtraTabHost): ExtraTab[] => [mountLibrary(host, new Library(browserStorage(), prefix))];
+  return (host: ExtraTabHost): ExtraTab[] => [mountLibrary(host, new Library(browserStorage(), prefix), `${prefix}folder`)];
 }
 
-function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
+function mountLibrary(host: ExtraTabHost, lib: Library, folderDb: string): ExtraTab {
   const q: LibQuery = { tag: '', text: '', sort: 'name' };
   let view: 'list' | 'tree' = 'list';
   let selectedId: string | null = null;
   /** 親を選んでいる最中の図 */
   let pickingFor: string | null = null;
   const thumbs = new Map<string, string>();
+  /** 共有フォルダ（L4）。ready＝読み書きの許可がある */
+  let folder: DirHandle | null = null;
+  let folderReady = false;
+  const canFolder = folderSupported();
 
   // 読み込み・保存
   const fileInput = el('input', { type: 'file', accept: 'image/png', multiple: true, hidden: true, onchange: () => { void importFiles(fileInput); } });
@@ -66,6 +72,19 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     selectedId = null;
     refresh();
   } });
+  // 共有フォルダ（L4）
+  const connectBtn = el('button', { type: 'button', className: 'btn', textContent: '共有フォルダを開く', onclick: () => { void connect(); } });
+  const reconnectBtn = el('button', { type: 'button', className: 'btn btn-primary', onclick: () => { void reconnect(); } });
+  const rescanBtn = el('button', { type: 'button', className: 'btn', textContent: '共有フォルダから読み込み直す', onclick: () => { void scanFolder(); } });
+  const disconnectBtn = el('button', { type: 'button', className: 'btn', textContent: 'つながりを外す', onclick: () => {
+    folder = null; folderReady = false;
+    void rememberFolder(folderDb, null);
+    host.toast('共有フォルダとのつながりを外しました。読み込んだ図はライブラリに残ります');
+    refresh();
+  } });
+  const folderNote = el('span', { className: 'card-note' });
+  const folderRow = el('div', { className: 'lib-folder-row' }, folderNote, el('div', { className: 'button-row' }, connectBtn, reconnectBtn, rescanBtn, disconnectBtn));
+
   const organizeBtn = el('button', { type: 'button', className: 'btn', textContent: '整理して書き出し', onclick: () => { organize.hidden = !organize.hidden; refresh(); } });
   const title = el('h2', { className: 'view-title' });
 
@@ -83,6 +102,7 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   const publicCb = el('input', { type: 'checkbox' });
   const detailsCb = el('input', { type: 'checkbox', checked: true });
   const zipBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNG をまとめて保存（ZIP）', onclick: () => { void exportZip(); } });
+  const toFolderBtn = el('button', { type: 'button', className: 'btn', textContent: '共有フォルダの中に書き出す', onclick: () => { void exportZip(true); } });
   const overviewBtn = el('button', { type: 'button', className: 'btn', textContent: '目次を画像で保存', onclick: () => { void exportOverview(); } });
   const printBtn = el('button', { type: 'button', className: 'btn', textContent: '印刷用ページを開く', onclick: () => openPrint() });
   const organize = el('section', { className: 'card lib-organize', hidden: true },
@@ -93,7 +113,8 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     el('label', { className: 'lib-org-row' }, el('span', { className: 'card-label', textContent: 'ファイル名' }), ruleSelect),
     el('label', { className: 'check' }, byTagCb, el('span', { textContent: 'タグごとのフォルダに分ける（タグが複数ある図は、すべてのタグのフォルダに入れます。タグのない図は「タグなし」）' })),
     el('label', { className: 'check' }, publicCb, el('span', { textContent: '公開用（タグ・親・メモを取り除く。図を直すのに必要な情報だけ残す）' })),
-    el('div', { className: 'button-row' }, zipBtn),
+    el('div', { className: 'button-row' }, zipBtn, toFolderBtn),
+    el('p', { className: 'card-note lib-to-folder-note', textContent: `「共有フォルダの中に書き出す」は、共有フォルダに「${EXPORT_FOLDER_PREFIX}日付」のフォルダを作って入れます（このフォルダは読み込みの対象外です）。` }),
     el('h3', { className: 'lib-org-sub', textContent: '目次（解法集の一覧）' }),
     el('p', { className: 'card-note', textContent: '今の表示（一覧なら絞り込み・並び順どおり、樹形図なら枝分かれのまま）で作ります。' }),
     el('label', { className: 'check' }, detailsCb, el('span', { textContent: 'タグとメモも載せる（仲間内向け。公開する目次では外してください）' })),
@@ -124,6 +145,7 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   const node = el('div', { className: 'lib' },
     el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, filesBtn, folderBtn, saveBtn, organizeBtn, clearBtn, fileInput, folderInput)),
     sourceNote,
+    folderRow,
     organize,
     el('div', { className: 'lib-tools' }, search, sortSelect, viewSwitch),
     el('div', { className: 'lib-body' }, side, el('div', { className: 'lib-main' }, treeNote, grid, tree, empty), detail),
@@ -153,10 +175,11 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     host.toast(r.saved ? parts.join('・') : `${parts.join('・')}。端末の保存領域がいっぱいで、次に開いたときには残りません`);
   }
 
-  /** 変えた図を PNG に保存する（3-A：共有フォルダのファイルは手で置き換える） */
+  /** 変えた図を PNG に保存する。共有フォルダにつながっていれば直接上書き、なければダウンロード（3-A） */
   async function saveChanged(): Promise<void> {
     const entries = lib.dirtyEntries();
     if (!entries.length) return;
+    if (folder && await folderUsable()) { await saveToFolder(entries); return; }
     saveBtn.disabled = true;
     try {
       // 読み込んだ図は元のファイル名のまま（置き換えやすいように）、新しい図はファイル名のルールで付ける
@@ -186,10 +209,11 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     return scopeAll.checked || view === 'tree' ? queryLibrary(all, { tag: '', text: '', sort: q.sort }) : queryLibrary(all, q);
   }
 
-  async function exportZip(): Promise<void> {
+  async function exportZip(intoFolder = false): Promise<void> {
     const list = targets();
     if (!list.length) return;
-    zipBtn.disabled = true;
+    if (intoFolder && !(await folderUsable())) return;
+    zipBtn.disabled = toFolderBtn.disabled = true;
     try {
       const plan = planExport(list, { rule: ruleSelect.value as NamingRule, byTag: byTagCb.checked, public: publicCb.checked });
       const files = [];
@@ -200,12 +224,19 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
         files.push({ name: f.path, data: bytes });
       }
       const kind = publicCb.checked ? 'public' : byTagCb.checked ? 'by-tag' : 'all';
-      download(makeZip(files), `megaminx_${kind}_${formatDate(new Date())}.zip`, 'application/zip');
-      host.toast(`${list.length} 枚の図を ${files.length} 個の PNG にして ZIP で保存しました`);
+      if (intoFolder && folder) {
+        const now = new Date();
+        const sub = `${EXPORT_FOLDER_PREFIX}${formatDate(now)}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+        for (const f of files) await writeFileAt(folder, `${sub}/${f.name}`, f.data);
+        host.toast(`共有フォルダの「${sub}」に ${files.length} 個の PNG を書き出しました`);
+      } else {
+        download(makeZip(files), `megaminx_${kind}_${formatDate(new Date())}.zip`, 'application/zip');
+        host.toast(`${list.length} 枚の図を ${files.length} 個の PNG にして ZIP で保存しました`);
+      }
     } catch (e) {
       host.toast(`保存できませんでした：${(e as Error).message}`);
     } finally {
-      zipBtn.disabled = false;
+      zipBtn.disabled = toFolderBtn.disabled = false;
     }
   }
 
@@ -241,6 +272,92 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   }
 
   const nameOrder = (a: string, b: string) => entryName(lib.get(a)!).localeCompare(entryName(lib.get(b)!), 'ja', { numeric: true });
+
+  /** 共有フォルダに直接保存する。ほかの人が先に新しい版を保存していたら、上書きするか確かめる（B-30） */
+  async function saveToFolder(entries: LibEntry[]): Promise<void> {
+    const root = folder!;
+    saveBtn.disabled = true;
+    try {
+      const conflicts: LibEntry[] = [];
+      const ok: LibEntry[] = [];
+      for (const e of entries) {
+        if (!e.inFolder || !e.source) { ok.push(e); continue; }
+        const bytes = await readFileAt(root, e.source);
+        let newer = false;
+        if (bytes) { try { newer = !!e.base && extractDoc(bytes).updatedAt > e.base; } catch { /* 読めないファイルは上書きしてよい */ } }
+        (newer ? conflicts : ok).push(e);
+      }
+      if (conflicts.length && confirm(`次の ${conflicts.length} 件は、ほかの人が共有フォルダに新しい版を保存しています。\n${conflicts.map(entryName).join('、')}\n上書きしますか？（「キャンセル」ならこの図は保存せず、あとで読み込み直して確かめられます）`)) {
+        ok.push(...conflicts.splice(0));
+      }
+      const fresh = ok.filter((e) => !e.inFolder || !e.source);
+      const freshNames = exportNames(fresh.map((e) => e.doc), host.settings);
+      const where = new Map<string, string>();
+      for (const e of ok) {
+        const path = e.inFolder && e.source ? e.source : await freePath(root, freshNames[fresh.indexOf(e)]);
+        await writeFileAt(root, path, await docToPng(e.doc, host.settings, host.settings.outputSize));
+        where.set(e.doc.id, path);
+      }
+      lib.markSaved(where.keys(), where);
+      host.toast(`共有フォルダに ${ok.length} 件を保存しました${conflicts.length ? `（${conflicts.length} 件は保存していません）` : ''}`);
+    } catch (e) {
+      host.toast(`共有フォルダに保存できませんでした：${(e as Error).message}`);
+    } finally {
+      saveBtn.disabled = false;
+      refresh();
+    }
+  }
+
+  /** 共有フォルダを開く（初めて、または別のフォルダに変える） */
+  async function connect(): Promise<void> {
+    try {
+      folder = await pickFolder();
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') host.toast(`共有フォルダを開けませんでした：${(e as Error).message}`);
+      return;
+    }
+    folderReady = await ensurePermission(folder, true);
+    await rememberFolder(folderDb, folder);
+    if (folderReady) await scanFolder(); else refresh();
+  }
+
+  async function reconnect(): Promise<void> {
+    if (!folder) return;
+    folderReady = await ensurePermission(folder, true);
+    if (folderReady) await scanFolder(); else { host.toast('共有フォルダを読み書きする許可がありません'); refresh(); }
+  }
+
+  async function folderUsable(): Promise<boolean> {
+    if (!folder) return false;
+    if (!folderReady) folderReady = await ensurePermission(folder, true);
+    if (!folderReady) host.toast('共有フォルダを読み書きする許可がありません。「つなぎ直す」を押してください');
+    return folderReady;
+  }
+
+  /** 共有フォルダの PNG をすべて読み込む（下のフォルダも） */
+  async function scanFolder(): Promise<void> {
+    if (!(await folderUsable())) return;
+    rescanBtn.disabled = true;
+    try {
+      const found = await scanPngs(folder!);
+      const items: LibEntry[] = [];
+      let skipped = 0;
+      for (const f of found) {
+        try { items.push({ doc: extractDoc(new Uint8Array(await f.file.arrayBuffer())), source: f.path, inFolder: true }); } catch { skipped++; }
+      }
+      const r = lib.add(items);
+      thumbs.clear();
+      const parts = [`共有フォルダの PNG ${found.length} 件を読み込み`, `${r.added} 件を追加`];
+      if (r.updated) parts.push(`${r.updated} 件を新しい版に更新`);
+      if (skipped) parts.push(`${skipped} 件は編集データがないため読み込めませんでした`);
+      host.toast(parts.join('・'));
+    } catch (e) {
+      host.toast(`共有フォルダを読み込めませんでした：${(e as Error).message}`);
+    } finally {
+      rescanBtn.disabled = false;
+      refresh();
+    }
+  }
 
   function changeDoc(doc: DiagramDoc, patch: Partial<DiagramDoc>): void {
     const next: DiagramDoc = { ...doc, ...patch, updatedAt: new Date().toISOString() };
@@ -301,7 +418,18 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
 
     const dirty = lib.dirtyEntries().length;
     saveBtn.hidden = dirty === 0;
-    saveBtn.textContent = `変更した図を保存（${dirty}）`;
+    saveBtn.textContent = folder && folderReady ? `変更した図を共有フォルダに保存（${dirty}）` : `変更した図を保存（${dirty}）`;
+    folderRow.hidden = !canFolder;
+    folderBtn.hidden = canFolder;
+    connectBtn.hidden = !!folder;
+    reconnectBtn.hidden = !folder || folderReady;
+    reconnectBtn.textContent = `共有フォルダ「${folder?.name ?? ''}」につなぎ直す`;
+    rescanBtn.hidden = disconnectBtn.hidden = !folder || !folderReady;
+    folderNote.textContent = folder
+      ? folderReady ? `共有フォルダ「${folder.name}」につながっています。変えた図はこのフォルダに直接保存されます。` : `共有フォルダ「${folder.name}」を前に開きました。続けて使うには、つなぎ直してください。`
+      : 'PC（Chrome・Edge）では、Google ドライブなどの同期フォルダを開いて、直接読み書きできます。';
+    toFolderBtn.hidden = !folder || !folderReady;
+    (organize.querySelector('.lib-to-folder-note') as HTMLElement).hidden = toFolderBtn.hidden;
     clearBtn.hidden = all.length === 0;
     sourceNote.textContent = all.length
       ? `PNG ${all.length} 件・最終読み込み ${lib.loadedAt ? fmt(lib.loadedAt) : '—'}。同じ図をもう一度読み込むと、更新日時が新しいほうに置き換わります。${dirty ? `まだ PNG に保存していない変更が ${dirty} 件あります。` : ''}`
@@ -462,6 +590,15 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   }
 
   refresh();
+  // 前に開いた共有フォルダがあれば、許可が残っているときだけ自動で読み込み直す
+  if (canFolder) {
+    void recallFolder(folderDb).then(async (h) => {
+      if (!h) return;
+      folder = h;
+      folderReady = await ensurePermission(h, false);
+      if (folderReady) await scanFolder(); else refresh();
+    });
+  }
   return {
     id: 'library',
     label: 'ライブラリ',

@@ -2,7 +2,7 @@
  * ライブラリ（Dev 試作版だけ）の操作テスト。L1：読み込み・一覧・絞り込み・並べ替え・作成画面で開く。
  */
 import { expect, test, type Page } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEV, NEXT, readDocBytes, readZip, rewriteDoc, savePng, sticker, tab } from './helpers';
@@ -12,6 +12,11 @@ async function openCard(page: Page, name: string) {
   const back = page.locator('.lib-detail').getByRole('button', { name: '← 戻る' });
   if (await back.isVisible()) await back.click();
   await page.getByRole('button', { name: `${name} の詳細` }).click();
+}
+
+async function closeDetail(page: Page) {
+  const back = page.locator('.lib-detail').getByRole('button', { name: '← 戻る' });
+  if (await back.isVisible()) await back.click();
 }
 
 /** Dev 版で図を作って PNG を保存する */
@@ -190,4 +195,101 @@ test('ライブラリ：整理して書き出し（タグごとのフォルダ�
   const [popup] = await Promise.all([page.waitForEvent('popup'), panel.getByRole('button', { name: '印刷用ページを開く' }).click()]);
   await expect(popup.locator('figcaption')).toHaveCount(2);
   await expect(popup.locator('body')).not.toContainText('秘密のメモ');
+});
+
+/** 共有フォルダの代わりに、ブラウザ内のフォルダ（OPFS）を「同期フォルダ」として使う */
+async function useFakeSharedFolder(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory();
+      return root.getDirectoryHandle('shared', { create: true });
+    };
+  });
+}
+async function putFile(page: Page, path: string, bytes: Buffer) {
+  await page.evaluate(async ({ path, b64 }) => {
+    let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared', { create: true });
+    const parts = path.split('/');
+    const name = parts.pop()!;
+    for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
+    const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    await w.close();
+  }, { path, b64: bytes.toString('base64') });
+}
+async function getFile(page: Page, path: string): Promise<Buffer | null> {
+  const b64 = await page.evaluate(async (path) => {
+    try {
+      let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('shared');
+      const parts = path.split('/');
+      const name = parts.pop()!;
+      for (const p of parts) dir = await dir.getDirectoryHandle(p);
+      const buf = new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer());
+      let s = '';
+      buf.forEach((c) => { s += String.fromCharCode(c); });
+      return btoa(s);
+    } catch { return null; }
+  }, path);
+  return b64 ? Buffer.from(b64, 'base64') : null;
+}
+
+test('ライブラリ：共有フォルダを開いて読み書き（上書き・新しい図・ほかの人の新しい版・つなぎ直し）', async ({ page, browser }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lib4-'));
+  const maker = await (await browser.newContext({ acceptDownloads: true })).newPage();
+  await maker.goto(DEV);
+  const a = join(dir, 'a.png');
+  rewriteDoc(await makePng(maker, 'S2L-01', ['S2L'], '赤', '0:e0'), a, () => {});
+  const b = join(dir, 'b.png');
+  rewriteDoc(await makePng(maker, 'OLL-1', [], '黄', '0:e2'), b, () => {});
+
+  await useFakeSharedFolder(page);
+  await page.goto(NEXT);
+  await putFile(page, 'S2L/S2L-01.png', readFileSync(a));
+  await putFile(page, 'OLL-1.png', readFileSync(b));
+  await putFile(page, '書き出し_old/OLL-1.png', readFileSync(b));
+  await tab(page, 'library');
+  await page.getByRole('button', { name: '共有フォルダを開く' }).click();
+  await expect(page.locator('.lib-card')).toHaveCount(2);
+  await expect(page.locator('.lib-folder-row')).toContainText('共有フォルダ「shared」につながっています');
+
+  // メモを変えて、共有フォルダに直接上書き
+  await openCard(page, 'S2L-01');
+  await page.getByLabel('メモ', { exact: true }).fill('基本形');
+  await page.getByLabel('メモ', { exact: true }).blur();
+  // 派生を作る（新しい図はフォルダの直下に新しいファイルとして保存）
+  await page.locator('.lib-detail').getByRole('button', { name: '派生を作成' }).click();
+  await page.getByLabel('ファイル名（任意）').fill('S2L-02');
+  await page.waitForTimeout(600);
+  await tab(page, 'library');
+  await closeDetail(page);
+  await page.getByRole('button', { name: '変更した図を共有フォルダに保存（2）' }).click();
+  await expect(page.locator('.toast')).toContainText('共有フォルダに 2 件を保存しました');
+  expect(readDocBytes((await getFile(page, 'S2L/S2L-01.png'))!).memo).toBe('基本形');
+  const child = readDocBytes((await getFile(page, 'S2L-02.png'))!);
+  expect(child.parents).toHaveLength(1);
+
+  // ほかの人が新しい版を保存していたら、上書きするか確かめる（キャンセルなら保存しない）
+  const newer = join(dir, 'newer.png');
+  rewriteDoc(a, newer, (d) => { d.memo = 'ほかの人の変更'; d.updatedAt = '2099-01-01T00:00:00.000Z'; });
+  await putFile(page, 'S2L/S2L-01.png', readFileSync(newer));
+  await openCard(page, 'S2L-01');
+  await page.getByLabel('メモ', { exact: true }).fill('私の変更');
+  await page.getByLabel('メモ', { exact: true }).blur();
+  page.once('dialog', (d) => d.dismiss());
+  await closeDetail(page);
+  await page.getByRole('button', { name: '変更した図を共有フォルダに保存（1）' }).click();
+  await expect(page.locator('.toast')).toContainText('1 件は保存していません');
+  expect(readDocBytes((await getFile(page, 'S2L/S2L-01.png'))!).memo).toBe('ほかの人の変更');
+
+  // 整理して書き出し：共有フォルダの中に（読み込みの対象外のフォルダ）
+  await closeDetail(page);
+  await page.getByRole('button', { name: '整理して書き出し' }).click();
+  await page.locator('.lib-organize').getByRole('button', { name: '共有フォルダの中に書き出す' }).click();
+  await expect(page.locator('.toast')).toContainText('個の PNG を書き出しました');
+
+  // 開き直すと、覚えている共有フォルダから自動で読み込み直す（書き出しフォルダは読まない）
+  await page.reload();
+  await tab(page, 'library');
+  await expect(page.locator('.lib-folder-row')).toContainText('つながっています');
+  await expect(page.locator('.lib-card')).toHaveCount(3);
 });

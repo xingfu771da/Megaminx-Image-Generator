@@ -12,6 +12,10 @@ export interface LibEntry {
   source: string;
   /** ライブラリや作成画面で変えたが、まだ PNG に保存していない */
   dirty?: boolean;
+  /** 読み込んだ（または最後に保存した）ときの更新日時。共有フォルダにほかの人が新しい版を保存していないか調べるのに使う */
+  base?: string;
+  /** 共有フォルダから読み込んだ図（source はそのフォルダの中の道筋） */
+  inFolder?: boolean;
 }
 
 export interface AddResult { added: number; updated: number; unchanged: number; /** 端末内に保管できたか */ saved: boolean }
@@ -28,7 +32,13 @@ export class Library {
       const v = JSON.parse(raw) as { loadedAt?: string; entries?: { source?: unknown; doc?: unknown }[] };
       this.loadedAt = typeof v.loadedAt === 'string' ? v.loadedAt : null;
       for (const e of v.entries ?? []) {
-        try { this.entries.push({ source: typeof e.source === 'string' ? e.source : '', doc: parse(JSON.stringify(e.doc)), ...((e as { dirty?: unknown }).dirty === true ? { dirty: true } : {}) }); } catch { /* 壊れた 1 件は読み飛ばす */ }
+        try {
+          const x = e as { dirty?: unknown; base?: unknown; inFolder?: unknown };
+          this.entries.push({
+            source: typeof e.source === 'string' ? e.source : '', doc: parse(JSON.stringify(e.doc)),
+            ...(x.dirty === true ? { dirty: true } : {}), ...(typeof x.base === 'string' ? { base: x.base } : {}), ...(x.inFolder === true ? { inFolder: true } : {}),
+          });
+        } catch { /* 壊れた 1 件は読み飛ばす */ }
       }
     } catch { /* 読めなければ空から始める */ }
   }
@@ -46,8 +56,14 @@ export class Library {
     const r = { added: 0, updated: 0, unchanged: 0 };
     for (const item of items) {
       const i = this.entries.findIndex((e) => e.doc.id === item.doc.id);
-      if (i < 0) { this.entries.push(item); r.added++; continue; }
-      if (item.doc.updatedAt > this.entries[i].doc.updatedAt) { this.entries[i] = item; r.updated++; } else r.unchanged++;
+      const fresh = { ...item, base: item.doc.updatedAt };
+      if (i < 0) { this.entries.push(fresh); r.added++; continue; }
+      const cur = this.entries[i];
+      if (item.doc.updatedAt > cur.doc.updatedAt) { this.entries[i] = fresh; r.updated++; } else {
+        // 同じ版なら、読み込み元の情報（フォルダの中の道筋）だけ新しくする
+        if (item.doc.updatedAt === cur.doc.updatedAt && item.inFolder && !cur.inFolder) this.entries[i] = { ...cur, source: item.source, inFolder: true, base: cur.base ?? item.doc.updatedAt };
+        r.unchanged++;
+      }
     }
     this.loadedAt = now.toISOString();
     return { ...r, saved: this.persist() };
@@ -61,10 +77,15 @@ export class Library {
     return this.persist();
   }
 
-  /** PNG に保存したので「未保存」の印を消す */
-  markSaved(ids: Iterable<string>): void {
+  /** PNG に保存したので「未保存」の印を消す。where を渡すと、共有フォルダの中のその道筋に保存したことにする */
+  markSaved(ids: Iterable<string>, where?: Map<string, string>): void {
     const set = new Set(ids);
-    this.entries = this.entries.map((e) => (set.has(e.doc.id) ? { doc: e.doc, source: e.source } : e));
+    this.entries = this.entries.map((e) => {
+      if (!set.has(e.doc.id)) return e;
+      const path = where?.get(e.doc.id);
+      const { dirty: _d, ...rest } = e;
+      return { ...rest, base: e.doc.updatedAt, ...(path ? { source: path, inFolder: true } : {}) };
+    });
     this.persist();
   }
 
@@ -80,7 +101,7 @@ export class Library {
   persist(): boolean {
     if (!this.storage) return true;
     try {
-      this.storage.setItem(this.key(), JSON.stringify({ loadedAt: this.loadedAt, entries: this.entries.map((e) => ({ source: e.source, doc: JSON.parse(serialize(e.doc)), ...(e.dirty ? { dirty: true } : {}) })) }));
+      this.storage.setItem(this.key(), JSON.stringify({ loadedAt: this.loadedAt, entries: this.entries.map((e) => ({ source: e.source, doc: JSON.parse(serialize(e.doc)), ...(e.dirty ? { dirty: true } : {}), ...(e.base ? { base: e.base } : {}), ...(e.inFolder ? { inFolder: true } : {}) })) }));
       return true;
     } catch {
       return false;
