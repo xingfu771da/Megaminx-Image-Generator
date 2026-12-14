@@ -76,7 +76,7 @@ for (const [edition, url] of [['Release', RELEASE], ['Dev', DEV]] as const) {
     test('補助マーカー（右クリック）とテキスト', async ({ page }) => {
       await page.getByRole('button', { name: '持ち替え x', exact: true }).click();
       await pickColor(page, '赤');
-      const ids = await page.locator('[data-piece^="E"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')!));
+      const ids = await page.locator('.editor-figure [data-piece^="E"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')!));
       await sticker(page, ids[0]).click();
       const piece = await sticker(page, ids[0]).getAttribute('data-piece');
       await sticker(page, ids[0]).click({ button: 'right' });

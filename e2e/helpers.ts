@@ -1,19 +1,19 @@
 import { expect, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { crc32, inflateSync } from 'node:zlib';
 
 export const RELEASE = '/';
 export const DEV = '/dev-pgpe3cwhin/';
 export const NEXT = '/dev-pgpe3cwhin/next/';
 
-export const sticker = (page: Page, id: string) => page.locator(`[data-id="${id}"]`);
+export const sticker = (page: Page, id: string) => page.locator(`.editor-figure [data-id="${id}"]`);
 export const fill = (page: Page, id: string) => sticker(page, id).getAttribute('fill');
 
 export async function pickColor(page: Page, label: string) {
   await page.getByRole('button', { name: label, exact: true }).click();
 }
 
-export async function tab(page: Page, name: 'editor' | 'gallery' | 'settings') {
+export async function tab(page: Page, name: string) {
   await page.locator(`.tab[data-tab="${name}"]`).click();
 }
 
@@ -50,4 +50,25 @@ export function readDoc(path: string): Record<string, any> {
     i += 12 + n;
   }
   throw new Error('編集データがありません');
+}
+
+/** PNG の編集データを書き換えた複製を作る（テスト用：メモや親を足す） */
+export function rewriteDoc(src: string, dst: string, change: (doc: Record<string, any>) => void): void {
+  const doc = readDoc(src);
+  change(doc);
+  const d = readFileSync(src);
+  const parts: Buffer[] = [d.subarray(0, 8)];
+  let i = 8;
+  while (i < d.length) {
+    const n = d.readUInt32BE(i);
+    const type = d.toString('latin1', i + 4, i + 8);
+    if (type === 'iTXt') {
+      const body = Buffer.concat([Buffer.from('megaminx-data\0\0\0\0\0', 'latin1'), Buffer.from(JSON.stringify(doc), 'utf8')]);
+      const head = Buffer.alloc(8); head.writeUInt32BE(body.length, 0); head.write('iTXt', 4, 'latin1');
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from('iTXt', 'latin1'), body])) >>> 0, 0);
+      parts.push(head, body, crc);
+    } else parts.push(d.subarray(i, i + 12 + n));
+    i += 12 + n;
+  }
+  writeFileSync(dst, Buffer.concat(parts));
 }

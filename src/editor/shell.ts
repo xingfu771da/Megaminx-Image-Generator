@@ -5,8 +5,25 @@ import type { DiagramDoc } from '../core/document';
 import { mountEditor, type EditorExtHost, type EditorExtension } from './editor';
 import { mountGallery, type GalleryExtHost, type GalleryExtension } from './gallery';
 import { mountSettings } from './settings';
-import { Gallery, browserStorage, loadSettings, saveSettings } from './store';
+import { Gallery, browserStorage, loadSettings, saveSettings, type AppSettings } from './store';
 import { createToast, el } from './ui';
+
+/** 外枠に足すタブ（試作版のライブラリなど） */
+export interface ExtraTabHost {
+  settings: AppSettings;
+  /** 図を作成画面で開く */
+  openInEditor(doc: DiagramDoc): void;
+  toast(msg: string, action?: { label: string; run: () => void }): void;
+}
+export interface ExtraTab {
+  id: string;
+  label: string;
+  icon: string;
+  /** タブの中身。外枠が画面に入れる */
+  node: HTMLElement;
+  /** タブを開いたとき */
+  onShow?(): void;
+}
 
 export interface ShellOptions {
   /** 見出しの横に添える表示（Dev 版の「Dev」など）。Release 版では渡さない */
@@ -19,10 +36,12 @@ export interface ShellOptions {
   extensions?: {
     editor?: (host: EditorExtHost, allDocs: () => DiagramDoc[]) => EditorExtension;
     gallery?: (host: GalleryExtHost) => GalleryExtension;
+    /** 「一覧」と「設定」の間に足すタブ */
+    tabs?: (host: ExtraTabHost) => ExtraTab[];
   };
 }
 
-type Tab = 'editor' | 'gallery' | 'settings';
+type Tab = string;
 
 export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   root.innerHTML = '';
@@ -36,7 +55,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   const header = el('header', { className: 'app-header' }, el('h1', { textContent: 'Megaminx Image Generator' }));
   if (opts.badge) header.append(opts.badge);
 
-  const views: Record<Tab, HTMLElement> = {
+  const views: Record<string, HTMLElement> = {
     editor: el('main', { className: 'app-main view' }),
     gallery: el('main', { className: 'app-main view' }),
     settings: el('main', { className: 'app-main view settings-view' }),
@@ -75,7 +94,16 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
     changed: () => { saveSettings(storage, settings, prefix); editor.refresh(); },
   }, opts.extra);
 
-  const tabs: [Tab, string, string][] = [['editor', '作成', '✎'], ['gallery', '一覧', '▦'], ['settings', '設定', '⚙']];
+  const extraTabs = opts.extensions?.tabs?.({
+    settings,
+    openInEditor: (doc) => { editor.flush(); editor.open(doc); show('editor'); },
+    toast: toast.show,
+  }) ?? [];
+  for (const t of extraTabs) {
+    views[t.id] = el('main', { className: `app-main view ${t.id}-view` }, t.node);
+  }
+
+  const tabs: [Tab, string, string][] = [['editor', '作成', '✎'], ['gallery', '一覧', '▦'], ...extraTabs.map((t): [Tab, string, string] => [t.id, t.label, t.icon]), ['settings', '設定', '⚙']];
   const tabButtons = tabs.map(([tab, label, icon]) => {
     const b = el('button', { type: 'button', className: 'tab', onclick: () => show(tab) },
       el('span', { className: 'tab-icon', textContent: icon }), el('span', { textContent: label }));
@@ -87,13 +115,14 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
 
   function show(tab: Tab): void {
     if (tab !== 'editor') editor.flush();
-    (Object.keys(views) as Tab[]).forEach((k) => { views[k].hidden = k !== tab; });
+    Object.keys(views).forEach((k) => { views[k].hidden = k !== tab; });
     tabButtons.forEach((b) => b.setAttribute('aria-current', String(b.dataset.tab === tab)));
     if (tab === 'gallery') galleryView.refresh();
+    extraTabs.find((t) => t.id === tab)?.onShow?.();
     window.scrollTo(0, 0);
   }
 
-  root.append(header, views.editor, views.gallery, views.settings, nav, toast.node);
+  root.append(header, ...tabs.map(([t]) => views[t]), nav, toast.node);
 
   // 前回の続きから開く（いちばん最近の図）
   const last = gallery.list()[0];
