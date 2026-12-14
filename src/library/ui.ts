@@ -330,7 +330,7 @@ function mountLibrary(host: ExtraTabHost, lib: Library, folderDb: string): Extra
   async function folderUsable(): Promise<boolean> {
     if (!folder) return false;
     if (!folderReady) folderReady = await ensurePermission(folder, true);
-    if (!folderReady) host.toast('共有フォルダを読み書きする許可がありません。「つなぎ直す」を押してください');
+    if (!folderReady) host.toast('共有フォルダを読み書きする許可がありません。「開き直す」を押してください');
     return folderReady;
   }
 
@@ -423,10 +423,10 @@ function mountLibrary(host: ExtraTabHost, lib: Library, folderDb: string): Extra
     folderBtn.hidden = canFolder;
     connectBtn.hidden = !!folder;
     reconnectBtn.hidden = !folder || folderReady;
-    reconnectBtn.textContent = `共有フォルダ「${folder?.name ?? ''}」につなぎ直す`;
+    reconnectBtn.textContent = `共有フォルダ「${folder?.name ?? ''}」を開き直す`;
     rescanBtn.hidden = disconnectBtn.hidden = !folder || !folderReady;
     folderNote.textContent = folder
-      ? folderReady ? `共有フォルダ「${folder.name}」につながっています。変えた図はこのフォルダに直接保存されます。` : `共有フォルダ「${folder.name}」を前に開きました。続けて使うには、つなぎ直してください。`
+      ? folderReady ? `共有フォルダ「${folder.name}」につながっています。変えた図はこのフォルダに直接保存されます。` : `共有フォルダ「${folder.name}」を前に開きました。「開き直す」を押すと、最新の PNG を読み込み直して続けられます。`
       : 'PC（Chrome・Edge）では、Google ドライブなどの同期フォルダを開いて、直接読み書きできます。';
     toFolderBtn.hidden = !folder || !folderReady;
     (organize.querySelector('.lib-to-folder-note') as HTMLElement).hidden = toFolderBtn.hidden;
@@ -590,21 +590,25 @@ function mountLibrary(host: ExtraTabHost, lib: Library, folderDb: string): Extra
   }
 
   refresh();
-  // 前に開いた共有フォルダがあれば、許可が残っているときだけ自動で読み込み直す
-  if (canFolder) {
-    void recallFolder(folderDb).then(async (h) => {
-      if (!h) return;
+  // 前に開いた共有フォルダは、ライブラリを初めて開いたときに思い出す。
+  // 読み込み直すのはボタンを押したときだけ（アプリを開いたときに勝手にフォルダを読まない）
+  let recalled = false;
+  const recall = () => {
+    if (recalled || !canFolder) return;
+    recalled = true;
+    void recallFolder(folderDb).then((h) => {
+      if (!h || folder) return;
       folder = h;
-      folderReady = await ensurePermission(h, false);
-      if (folderReady) await scanFolder(); else refresh();
+      folderReady = false;
+      refresh();
     });
-  }
+  };
   return {
     id: 'library',
     label: 'ライブラリ',
     icon: '❖',
     node,
-    onShow: refresh,
+    onShow: () => { refresh(); recall(); },
     // 作成画面で直した図がライブラリにあれば、ライブラリも新しくして「未保存」にする
     onDocChange: (doc) => { if (lib.get(doc.id)) lib.update(doc); },
   };
