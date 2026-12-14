@@ -8,6 +8,9 @@ export type NamingRule = 'asIs' | 'withView' | 'withDate';
 /** 視点の種類。プリセットに当てはまらない場合は custom */
 export type ViewKind = 'top' | 'persp' | 'custom';
 
+/** 「ファイル名_視点」で付ける視点の名前（正面図・俯瞰図・自由回転） */
+export const VIEW_SUFFIX: Record<ViewKind, string> = { top: 'front', persp: 'overhead', custom: 'custom' };
+
 /** ファイル名に使えない文字（C-33）と制御文字 */
 // eslint-disable-next-line no-control-regex
 const INVALID_CHARS = /[/\\:*?"<>|\u0000-\u001f\u007f]/g;
@@ -52,7 +55,7 @@ export function baseFileName(src: FileNameSource, rule: NamingRule = 'asIs', tod
   const base = typed || defaultFileName(src.createdAt, src.id);
   switch (rule) {
     case 'withView':
-      return `${base}_${src.view}`;
+      return `${base}_${VIEW_SUFFIX[src.view]}`;
     case 'withDate':
       return `${formatDate(today)}_${base}`;
     default:

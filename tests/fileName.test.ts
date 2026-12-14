@@ -28,7 +28,8 @@ describe('baseFileName', () => {
     expect(baseFileName({ ...src, fileName: 'S2L-12.png' })).toBe('S2L-12');
   });
   it('付け方のルール', () => {
-    expect(baseFileName({ ...src, fileName: 'S2L-12' }, 'withView')).toBe('S2L-12_top');
+    expect(baseFileName({ ...src, fileName: 'S2L-12' }, 'withView')).toBe('S2L-12_front');
+    expect(baseFileName({ ...src, fileName: 'S2L-12', view: 'persp' }, 'withView')).toBe('S2L-12_overhead');
     expect(baseFileName({ ...src, fileName: 'S2L-12' }, 'withDate', new Date(2026, 11, 2))).toBe('2026-12-02_S2L-12');
   });
 });

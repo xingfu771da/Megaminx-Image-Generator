@@ -147,7 +147,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
 
   // 視点と履歴
   const presetButtons = (['top', 'persp'] as PresetName[]).map((name) =>
-    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '上面図' : '斜視図', onclick: () => { preset = name; rot = identity(); rotated = false; changed(); } }),
+    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '正面図' : '俯瞰図', onclick: () => { preset = name; rot = identity(); rotated = false; changed(); } }),
   );
   const undoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↶', title: '元に戻す', onclick: () => { history.undo(); changed(); } });
   undoBtn.setAttribute('aria-label', '元に戻す');
