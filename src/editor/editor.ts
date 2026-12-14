@@ -146,8 +146,10 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   figure.addEventListener('pointercancel', endPointer);
 
   // 視点と履歴
-  const presetButtons = (['top', 'persp'] as PresetName[]).map((name) =>
-    el('button', { type: 'button', className: 'btn', textContent: name === 'top' ? '正面図' : '俯瞰図', onclick: () => { preset = name; rot = identity(); rotated = false; changed(); } }),
+  // 正面図＝persp（手前へ 55°）、俯瞰図＝top（真上から手前へ 12°）
+  const presetOrder: PresetName[] = ['persp', 'top'];
+  const presetButtons = presetOrder.map((name) =>
+    el('button', { type: 'button', className: 'btn', textContent: name === 'persp' ? '正面図' : '俯瞰図', onclick: () => { preset = name; rot = identity(); rotated = false; changed(); } }),
   );
   const undoBtn = el('button', { type: 'button', className: 'btn btn-icon', textContent: '↶', title: '元に戻す', onclick: () => { history.undo(); changed(); } });
   undoBtn.setAttribute('aria-label', '元に戻す');
@@ -383,7 +385,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     const st = history.value;
     figure.innerHTML = render(model, docRenderOptions(currentDoc(), s)).svg;
     sizeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(sizes[i][0] === texts.size)));
-    presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!rotated && (i === 0 ? 'top' : 'persp') === preset)));
+    presetButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!rotated && presetOrder[i] === preset)));
     undoBtn.disabled = !history.canUndo;
     redoBtn.disabled = !history.canRedo;
     swatches.forEach((b) => {

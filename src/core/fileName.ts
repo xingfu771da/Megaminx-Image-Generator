@@ -8,8 +8,8 @@ export type NamingRule = 'asIs' | 'withView' | 'withDate';
 /** 視点の種類。プリセットに当てはまらない場合は custom */
 export type ViewKind = 'top' | 'persp' | 'custom';
 
-/** 「ファイル名_視点」で付ける視点の名前（正面図・俯瞰図・自由回転） */
-export const VIEW_SUFFIX: Record<ViewKind, string> = { top: 'front', persp: 'overhead', custom: 'custom' };
+/** 「ファイル名_視点」で付ける視点の名前（top＝俯瞰図、persp＝正面図、自由回転） */
+export const VIEW_SUFFIX: Record<ViewKind, string> = { top: 'overhead', persp: 'front', custom: 'custom' };
 
 /** ファイル名に使えない文字（C-33）と制御文字 */
 // eslint-disable-next-line no-control-regex
