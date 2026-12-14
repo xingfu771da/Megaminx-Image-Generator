@@ -23,6 +23,8 @@ export interface ExtraTab {
   node: HTMLElement;
   /** タブを開いたとき */
   onShow?(): void;
+  /** 作成画面で図が変わったとき（一覧に保管するのと同じ時） */
+  onDocChange?(doc: DiagramDoc): void;
 }
 
 export interface ShellOptions {
@@ -61,7 +63,9 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
     settings: el('main', { className: 'app-main view settings-view' }),
   };
 
+  let extraTabs: ExtraTab[] = [];
   const putDoc = (doc: DiagramDoc) => {
+    extraTabs.forEach((t) => t.onDocChange?.(doc));
     if (!gallery.put(doc) && !warnedFull) {
       warnedFull = true;
       toast.show('端末の保存領域がいっぱいで、一覧に保管できませんでした。不要な図を削除するか PNG で保存してください');
@@ -94,7 +98,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
     changed: () => { saveSettings(storage, settings, prefix); editor.refresh(); },
   }, opts.extra);
 
-  const extraTabs = opts.extensions?.tabs?.({
+  extraTabs = opts.extensions?.tabs?.({
     settings,
     openInEditor: (doc) => { editor.flush(); editor.open(doc); show('editor'); },
     toast: toast.show,

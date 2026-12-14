@@ -1,7 +1,8 @@
 /* ライブラリ（Dev 試作版だけ） */
 .lib-source { margin: -4px 0 8px; }
-.lib-tools { display: flex; gap: 6px; margin-bottom: 10px; }
-.lib-tools input { flex: 1; min-width: 0; font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
+.lib [hidden] { display: none !important; }
+.lib-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.lib-tools input { flex: 1 1 100%; min-width: 0; font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
 .lib-tools select { font: inherit; font-size: 14px; min-height: 40px; padding: 0 6px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
 .lib-side { margin-bottom: 10px; }
 .lib-side[hidden] { display: none; }
@@ -16,15 +17,44 @@
 .lib-detail-img svg { width: 100%; height: auto; display: block; }
 .lib-detail-name { margin: 4px 0 0; font-size: 18px; }
 .lib-memo { background: #fff; border: 1px solid #e7e5e4; border-radius: 10px; padding: 8px 12px; margin: 10px 0; }
-.lib-memo p { margin: 2px 0 0; font-size: 14px; white-space: pre-wrap; }
+.lib-memo { display: block; }
+.lib-memo textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; border: 1px solid #d6d3d1; border-radius: 8px; padding: 6px 8px; margin-top: 4px; resize: vertical; }
+.lib-rel { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.lib-dirty { color: #b45309; font-weight: 700; }
+.lib-tools .lib-view-switch { flex: none; grid-template-columns: repeat(2, auto); display: inline-grid; }
+.lib-tools .lib-view-switch button { padding: 0 12px; }
+.lib-tools [hidden] { display: none; }
+.lib-rels { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 10px 0; font-size: 14px; }
+.lib-rels dt { color: var(--muted); font-size: 12px; padding-top: 3px; }
+.lib-rels dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.lib-link { border: none; background: none; padding: 0; font: inherit; color: var(--dev); text-decoration: underline; cursor: pointer; }
+.lib-unknown { color: #b45309; font-size: 13px; }
+.lib-tree-list, .lib-tree-list ul { list-style: none; margin: 0; padding: 0; }
+.lib-tree-list ul { margin-left: 22px; padding-left: 12px; border-left: 2px solid #d6d3d1; }
+.lib-tree-list li { margin: 6px 0; }
+.lib-tree-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; color: inherit; background: #fff; border: 1px solid #e7e5e4; border-radius: 10px; padding: 4px 10px 4px 4px; cursor: pointer; }
+.lib-tree-row[aria-pressed="true"] { border-color: var(--dev); box-shadow: 0 0 0 2px var(--dev); }
+.lib-tree-thumb { width: 64px; flex: none; }
+.lib-tree-thumb svg, .lib-pick-thumb svg { width: 100%; height: auto; display: block; }
+.lib-tree-text { min-width: 0; }
+.lib-pick-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; max-height: 50vh; overflow-y: auto; }
+.lib-pick { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #e7e5e4; border-radius: 8px; padding: 4px 8px; font-size: 14px; }
+.lib-pick input { width: 20px; height: 20px; accent-color: var(--dev); }
+.lib-pick-thumb { width: 44px; flex: none; }
+.lib-detail > input[type="search"] { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid #d6d3d1; border-radius: 8px; margin-top: 8px; }
 .lib-folder-btn { display: none; }
 @media (pointer: fine) { .lib-folder-btn { display: inline-block; } }
 
 @media (min-width: 900px) {
   .library-view.app-main { max-width: 1400px; }
+  .lib-tools { flex-wrap: nowrap; }
+  .lib-tools input { flex: 1 1 auto; }
+  .lib-tools .lib-view-switch { margin-left: auto; }
   .lib-body { display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
   .lib-side { position: sticky; top: 71px; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px; }
-  .lib-side[hidden] { display: block; visibility: hidden; }
+  .lib-side[hidden] { display: block !important; visibility: hidden; }
+  .lib.tree-mode .lib-body { grid-template-columns: minmax(0, 1fr) 340px; }
+  .lib.tree-mode .lib-side { display: none !important; }
   .lib-tags { flex-direction: column; overflow: visible; }
   .lib-tag { justify-content: space-between; border: none; border-radius: 6px; min-height: 30px; }
   .lib-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }

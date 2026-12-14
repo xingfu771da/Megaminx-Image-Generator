@@ -1,17 +1,20 @@
 /**
  * ライブラリの画面（Dev 試作版だけ）。
  * L1：複数の PNG・フォルダの読み込み（B-01）、タグ・文字での絞り込みと並べ替え（B-10）、作成画面で開く（B-15）。
- * PC：左にタグ、中央に一覧、右に選んだ図の詳細。スマホ：タグは横並び、詳細は画面いっぱいに重ねて表示。
+ * L2：親の指定（B-11）、派生を作成（B-12）、樹形図（B-13）、不明な親（B-14）、メモの編集、変えた図の保存。
+ * PC：左にタグ、中央に一覧（または樹形図）、右に選んだ図の詳細。スマホ：タグは横並び、詳細は画面いっぱいに重ねて表示。
  */
-import type { DiagramDoc } from '../core/document';
+import { newId, type DiagramDoc } from '../core/document';
+import { formatDate, uniqueFileNames } from '../core/fileName';
 import type { ExtraTab, ExtraTabHost } from '../editor/shell';
-import { extractDoc } from '../editor/exportPng';
-import { renderDoc } from '../editor/docRender';
+import { docToPng, extractDoc, saveMany } from '../editor/exportPng';
+import { exportNames, renderDoc } from '../editor/docRender';
 import { browserStorage } from '../editor/store';
 import { el } from '../editor/ui';
 import { docTags, filterOptions } from '../dev/tags';
 import './library.css';
 import { Library, UNTAGGED, entryName, queryLibrary, type LibEntry, type LibQuery } from './store';
+import { buildTree, descendants, parentsOf, relationLabel, relations, type Relations, type TreeNode } from './relations';
 
 const fmt = (iso: string) => {
   const d = new Date(iso);
@@ -25,17 +28,24 @@ export function libraryTab(prefix: string) {
 
 function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   const q: LibQuery = { tag: '', text: '', sort: 'name' };
+  let view: 'list' | 'tree' = 'list';
   let selectedId: string | null = null;
+  /** 親を選んでいる最中の図 */
+  let pickingFor: string | null = null;
   const thumbs = new Map<string, string>();
 
-  // 読み込み
+  // 読み込み・保存
   const fileInput = el('input', { type: 'file', accept: 'image/png', multiple: true, hidden: true, onchange: () => { void importFiles(fileInput); } });
   const folderInput = el('input', { type: 'file', multiple: true, hidden: true, onchange: () => { void importFiles(folderInput); } });
   folderInput.setAttribute('webkitdirectory', '');
   const filesBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNGを読み込む', onclick: () => fileInput.click() });
   const folderBtn = el('button', { type: 'button', className: 'btn lib-folder-btn', textContent: 'フォルダを読み込む', onclick: () => folderInput.click() });
+  const saveBtn = el('button', { type: 'button', className: 'btn lib-save-btn', onclick: () => { void saveChanged(); } });
   const clearBtn = el('button', { type: 'button', className: 'btn btn-danger', textContent: '空にする', onclick: () => {
-    if (!lib.size || !confirm('ライブラリを空にします。読み込んだ PNG ファイルそのものは消えません。よろしいですか？')) return;
+    if (!lib.size) return;
+    const dirty = lib.dirtyEntries().length;
+    const warn = dirty ? `\nまだ PNG に保存していない変更が ${dirty} 件あります。空にすると、その変更は失われます。` : '';
+    if (!confirm(`ライブラリを空にします。読み込んだ PNG ファイルそのものは消えません。${warn}\nよろしいですか？`)) return;
     lib.clear();
     selectedId = null;
     refresh();
@@ -43,7 +53,7 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   const title = el('h2', { className: 'view-title' });
   const sourceNote = el('p', { className: 'card-note lib-source' });
 
-  // 絞り込み・並べ替え
+  // 絞り込み・並べ替え・表示
   const search = el('input', { type: 'search', placeholder: 'ファイル名・メモ・タグで探す', oninput: () => { q.text = search.value; refresh(); } });
   search.setAttribute('aria-label', 'ライブラリを探す');
   const sortSelect = el('select', { onchange: () => { q.sort = sortSelect.value as LibQuery['sort']; refresh(); } },
@@ -51,20 +61,23 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     el('option', { value: 'updated', textContent: '更新日順' }),
     el('option', { value: 'created', textContent: '作成日順' }));
   sortSelect.setAttribute('aria-label', '並べ替え');
+  const viewButtons = (['list', 'tree'] as const).map((v) => el('button', { type: 'button', textContent: v === 'list' ? '一覧' : '樹形図', onclick: () => { view = v; refresh(); } }));
+  const viewSwitch = el('div', { className: 'segmented lib-view-switch', role: 'group' }, ...viewButtons);
+  viewSwitch.setAttribute('aria-label', '表示');
   const tagList = el('div', { className: 'lib-tags' });
   const side = el('aside', { className: 'lib-side' }, el('span', { className: 'tag-filter-label', textContent: 'タグで絞り込み' }), tagList);
 
   const grid = el('div', { className: 'lib-grid' });
+  const tree = el('div', { className: 'lib-tree' });
+  const treeNote = el('p', { className: 'card-note' });
   const empty = el('p', { className: 'gallery-empty' });
-
-  // 詳細
   const detail = el('section', { className: 'lib-detail' });
 
   const node = el('div', { className: 'lib' },
-    el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, filesBtn, folderBtn, clearBtn, fileInput, folderInput)),
+    el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, filesBtn, folderBtn, saveBtn, clearBtn, fileInput, folderInput)),
     sourceNote,
-    el('div', { className: 'lib-tools' }, search, sortSelect),
-    el('div', { className: 'lib-body' }, side, el('div', { className: 'lib-main' }, grid, empty), detail),
+    el('div', { className: 'lib-tools' }, search, sortSelect, viewSwitch),
+    el('div', { className: 'lib-body' }, side, el('div', { className: 'lib-main' }, treeNote, grid, tree, empty), detail),
   );
 
   async function importFiles(input: HTMLInputElement): Promise<void> {
@@ -91,6 +104,51 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     host.toast(r.saved ? parts.join('・') : `${parts.join('・')}。端末の保存領域がいっぱいで、次に開いたときには残りません`);
   }
 
+  /** 変えた図を PNG に保存する（3-A：共有フォルダのファイルは手で置き換える） */
+  async function saveChanged(): Promise<void> {
+    const entries = lib.dirtyEntries();
+    if (!entries.length) return;
+    saveBtn.disabled = true;
+    try {
+      // 読み込んだ図は元のファイル名のまま（置き換えやすいように）、新しい図はファイル名のルールで付ける
+      const fresh = entries.filter((e) => !e.source);
+      const freshNames = exportNames(fresh.map((e) => e.doc), host.settings).map((n) => n.replace(/\.png$/i, ''));
+      const bases = entries.map((e) => (e.source ? e.source.replace(/\.png$/i, '') : freshNames[fresh.indexOf(e)]));
+      const names = uniqueFileNames(bases);
+      const files = [];
+      for (let i = 0; i < entries.length; i++) {
+        files.push({ name: entries.length === 1 ? names[i].split('/').pop()! : names[i], bytes: await docToPng(entries[i].doc, host.settings, host.settings.outputSize) });
+      }
+      const result = await saveMany(files, `megaminx_changed_${formatDate(new Date())}.zip`);
+      if (result === 'cancelled') return;
+      lib.markSaved(entries.map((e) => e.doc.id));
+      host.toast(`${entries.length} 件を保存しました。共有フォルダの同じ名前のファイルと置き換えてください`);
+    } catch (e) {
+      host.toast(`保存できませんでした：${(e as Error).message}`);
+    } finally {
+      saveBtn.disabled = false;
+      refresh();
+    }
+  }
+
+  function changeDoc(doc: DiagramDoc, patch: Partial<DiagramDoc>): void {
+    const next: DiagramDoc = { ...doc, ...patch, updatedAt: new Date().toISOString() };
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (next as Record<string, unknown>)[k];
+    if (!lib.update(next)) host.toast('端末の保存領域がいっぱいで、変更を保管できませんでした');
+  }
+
+  /** 派生を作成（B-12）：選んだ図を複製して作成画面で開き、親を自動で設定する（Q4：1-A） */
+  function derive(e: LibEntry): void {
+    const now = new Date().toISOString();
+    const { memo: _m, fileName: _f, ...rest } = e.doc;
+    const child: DiagramDoc = { ...rest, id: newId(), parents: [e.doc.id], createdAt: now, updatedAt: now };
+    lib.update(child);
+    selectedId = child.id;
+    refresh();
+    host.openInEditor(child);
+    host.toast(`「${entryName(e)}」の派生を作りました（親は自動で設定済み）。ファイル名を付けて仕上げてください`);
+  }
+
   function thumb(doc: DiagramDoc, size: number): string {
     const key = `${doc.id}|${doc.updatedAt}|${size}|${JSON.stringify(host.settings)}`;
     let svg = thumbs.get(key);
@@ -106,9 +164,16 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     return b;
   };
 
+  const tagSpans = (doc: DiagramDoc) => docTags(doc).map((t) => el('span', { className: 'gallery-tag', textContent: t }));
+
+  const marksRow = (labels: string[], dirty?: boolean) => (labels.length || dirty
+    ? [el('div', { className: 'lib-rel' }, ...labels.map((m) => el('span', { textContent: m })), ...(dirty ? [el('span', { className: 'lib-dirty', textContent: '未保存' })] : []))]
+    : []);
+
   function refresh(): void {
     const all = lib.list();
     const docs = all.map((e) => e.doc);
+    const rel = relations(docs);
     const opts = filterOptions(docs);
     const untagged = docs.filter((d) => docTags(d).length === 0).length;
     if (q.tag && q.tag !== UNTAGGED && !opts.some((o) => o.tag === q.tag)) q.tag = '';
@@ -118,57 +183,176 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
       ...opts.map((o) => tagChip(o.tag, o.tag, o.count, o.depth)),
       ...(untagged && untagged < all.length ? [tagChip(UNTAGGED, 'タグなし', untagged)] : []),
     );
-    side.hidden = opts.length === 0;
+    side.hidden = opts.length === 0 || view === 'tree';
+    viewButtons.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'list' : 'tree') === view)));
+    search.hidden = sortSelect.hidden = view === 'tree';
+    node.classList.toggle('tree-mode', view === 'tree');
+
+    const dirty = lib.dirtyEntries().length;
+    saveBtn.hidden = dirty === 0;
+    saveBtn.textContent = `変更した図を保存（${dirty}）`;
+    clearBtn.hidden = all.length === 0;
+    sourceNote.textContent = all.length
+      ? `PNG ${all.length} 件・最終読み込み ${lib.loadedAt ? fmt(lib.loadedAt) : '—'}。同じ図をもう一度読み込むと、更新日時が新しいほうに置き換わります。${dirty ? `まだ PNG に保存していない変更が ${dirty} 件あります。` : ''}`
+      : '';
 
     const shown = queryLibrary(all, q);
-    title.textContent = shown.length === all.length ? `ライブラリ（${all.length}）` : `ライブラリ（${shown.length}／${all.length}）`;
-    sourceNote.textContent = all.length
-      ? `PNG ${all.length} 件・最終読み込み ${lib.loadedAt ? fmt(lib.loadedAt) : '—'}。同じ図をもう一度読み込むと、更新日時が新しいほうに置き換わります。`
-      : '';
-    clearBtn.hidden = all.length === 0;
-    empty.hidden = shown.length > 0;
+    title.textContent = view === 'list' && shown.length !== all.length ? `ライブラリ（${shown.length}／${all.length}）` : `ライブラリ（${all.length}）`;
+    empty.hidden = (view === 'list' ? shown.length : all.length) > 0;
     empty.textContent = all.length
       ? '条件に合う図がありません。'
       : '仲間と共有している PNG をまとめて読み込むと、ここに一覧が出ます。PC ではフォルダごと読み込めます。読み込んだ図は、この端末のブラウザ内に保管されます。';
-    grid.replaceChildren(...shown.map((e) => {
-      const card = el('button', { type: 'button', className: 'lib-card', onclick: () => { selectedId = e.doc.id; refresh(); } });
-      const img = el('div', { className: 'lib-thumb' });
-      img.innerHTML = thumb(e.doc, 300);
-      const tags = docTags(e.doc);
-      card.append(img, el('div', { className: 'gallery-name', textContent: entryName(e) }),
-        ...(tags.length ? [el('div', { className: 'gallery-tags' }, ...tags.map((t) => el('span', { className: 'gallery-tag', textContent: t })))] : []));
-      card.setAttribute('aria-pressed', String(e.doc.id === selectedId));
-      card.setAttribute('aria-label', `${entryName(e)} の詳細`);
-      return card;
-    }));
-    drawDetail();
+    grid.hidden = view !== 'list';
+    tree.hidden = treeNote.hidden = view !== 'tree' || all.length === 0;
+
+    if (view === 'list') {
+      grid.replaceChildren(...shown.map((e) => {
+        const card = el('button', { type: 'button', className: 'lib-card', onclick: () => select(e.doc.id) });
+        const img = el('div', { className: 'lib-thumb' });
+        img.innerHTML = thumb(e.doc, 300);
+        const label = relationLabel(e.doc, rel);
+        const tags = tagSpans(e.doc);
+        card.append(img, el('div', { className: 'gallery-name', textContent: entryName(e) }),
+          ...marksRow(label ? [label] : [], e.dirty),
+          ...(tags.length ? [el('div', { className: 'gallery-tags' }, ...tags)] : []));
+        card.setAttribute('aria-pressed', String(e.doc.id === selectedId));
+        card.setAttribute('aria-label', `${entryName(e)} の詳細`);
+        return card;
+      }));
+    } else {
+      const order = (a: string, b: string) => entryName(lib.get(a)!).localeCompare(entryName(lib.get(b)!), 'ja', { numeric: true });
+      treeNote.textContent = '元の図から派生へ枝分かれして表示します。親が 2 つ以上ある図は、それぞれの親の下に出ます。';
+      tree.replaceChildren(el('ul', { className: 'lib-tree-list' }, ...buildTree(docs, order).map(treeItem)));
+    }
+    drawDetail(rel);
   }
 
-  function drawDetail(): void {
+  function treeItem(n: TreeNode): HTMLElement {
+    const e = lib.get(n.id)!;
+    const row = el('button', { type: 'button', className: 'lib-tree-row', onclick: () => select(n.id) });
+    const img = el('div', { className: 'lib-tree-thumb' });
+    img.innerHTML = thumb(e.doc, 160);
+    const marks: string[] = [];
+    if (n.otherParents) marks.push('ほかにも親あり');
+    if (n.unknownParent) marks.push('不明な親あり');
+    row.append(img, el('div', { className: 'lib-tree-text' },
+      el('div', { className: 'gallery-name', textContent: entryName(e) }),
+      ...marksRow(marks, e.dirty),
+      el('div', { className: 'gallery-tags' }, ...tagSpans(e.doc))));
+    row.setAttribute('aria-pressed', String(n.id === selectedId));
+    row.dataset.node = n.id;
+    row.setAttribute('aria-label', `${entryName(e)} の詳細`);
+    return el('li', {}, row, ...(n.children.length ? [el('ul', {}, ...n.children.map(treeItem))] : []));
+  }
+
+  function select(id: string): void {
+    selectedId = id;
+    pickingFor = null;
+    refresh();
+  }
+
+  function nameLink(id: string): HTMLElement {
+    const e = lib.get(id);
+    if (!e) return el('span', { className: 'lib-unknown', textContent: `不明な親（${id.slice(0, 4)}…。この図の PNG を読み込むと表示されます）` });
+    return el('button', { type: 'button', className: 'lib-link', textContent: entryName(e), onclick: () => select(id) });
+  }
+
+  function drawDetail(rel: Relations): void {
     const e = selectedId ? lib.get(selectedId) : undefined;
     node.classList.toggle('has-detail', !!e);
     if (!e) {
       detail.replaceChildren(el('p', { className: 'card-note', textContent: '図を選ぶと、ここに詳しい内容が出ます。' }));
       return;
     }
+    if (pickingFor === e.doc.id) { drawPicker(e, rel); return; }
     const img = el('div', { className: 'lib-detail-img' });
     img.innerHTML = thumb(e.doc, 600);
-    const tags = docTags(e.doc);
-    const memo = typeof e.doc.memo === 'string' && e.doc.memo.trim() ? e.doc.memo : '';
-    const close = el('button', { type: 'button', className: 'btn lib-close', textContent: '← 一覧に戻る', onclick: () => { selectedId = null; refresh(); } });
+    const parents = parentsOf(e.doc);
+    const kids = rel.children.get(e.doc.id) ?? [];
+    const memo = el('textarea', { rows: 3, value: typeof e.doc.memo === 'string' ? e.doc.memo : '', placeholder: 'メモ（画像には表示されない）', onchange: () => {
+      const v = memo.value.trim();
+      changeDoc(e.doc, { memo: v || undefined });
+      refresh();
+      host.toast('メモを変えました。「変更した図を保存」で PNG に保存してください');
+    } });
+    memo.setAttribute('aria-label', 'メモ');
+    const close = el('button', { type: 'button', className: 'btn lib-close', textContent: '← 戻る', onclick: () => { selectedId = null; refresh(); } });
     detail.replaceChildren(
       close,
       img,
       el('h3', { className: 'lib-detail-name', textContent: entryName(e) }),
-      el('p', { className: 'card-note', textContent: `${e.source}・更新 ${fmt(e.doc.updatedAt)}` }),
-      el('div', { className: 'gallery-tags' }, ...(tags.length ? tags.map((t) => el('span', { className: 'gallery-tag', textContent: t })) : [el('span', { className: 'card-note', textContent: 'タグなし' })])),
-      el('div', { className: 'lib-memo' }, el('span', { className: 'card-label', textContent: 'メモ（画像には表示されない）' }), el('p', { textContent: memo || 'メモはありません' })),
+      el('p', { className: 'card-note', textContent: `${e.source || '（ライブラリで作った図）'}・更新 ${fmt(e.doc.updatedAt)}${e.dirty ? '・未保存の変更あり' : ''}` }),
+      el('div', { className: 'gallery-tags' }, ...(docTags(e.doc).length ? tagSpans(e.doc) : [el('span', { className: 'card-note', textContent: 'タグなし' })])),
+      el('dl', { className: 'lib-rels' },
+        el('dt', { textContent: '親' }), el('dd', {}, ...(parents.length ? parents.map(nameLink) : [el('span', { className: 'card-note', textContent: 'なし（元の図）' })])),
+        el('dt', { textContent: '派生' }), el('dd', {}, ...(kids.length ? kids.map(nameLink) : [el('span', { className: 'card-note', textContent: 'なし' })]))),
+      el('label', { className: 'lib-memo' }, el('span', { className: 'card-label', textContent: 'メモ（画像には表示されない）' }), memo),
       el('div', { className: 'button-row' },
-        el('button', { type: 'button', className: 'btn btn-primary', textContent: '作成画面で開く', onclick: () => host.openInEditor(e.doc) })),
-      el('p', { className: 'card-note', textContent: '作成画面で直した図は「一覧」に入ります。共有フォルダの PNG を新しくするには、PNG で保存し直してください。' }),
+        el('button', { type: 'button', className: 'btn btn-primary', textContent: '作成画面で開く', onclick: () => host.openInEditor(e.doc) }),
+        el('button', { type: 'button', className: 'btn', textContent: '派生を作成', onclick: () => derive(e) }),
+        el('button', { type: 'button', className: 'btn', textContent: '親を指定', onclick: () => { pickingFor = e.doc.id; refresh(); } }),
+        el('button', { type: 'button', className: 'btn', textContent: '樹形図で見る', onclick: () => {
+          view = 'tree';
+          refresh();
+          tree.querySelector<HTMLElement>(`[data-node="${CSS.escape(e.doc.id)}"]`)?.scrollIntoView({ block: 'center' });
+        } })),
+      el('p', { className: 'card-note', textContent: '作成画面で直した図や、メモ・親を変えた図には「未保存」の印が付きます。「変更した図を保存」で PNG にして、共有フォルダの同じ名前のファイルと置き換えてください。' }),
+    );
+  }
+
+  /** 親を選ぶ（B-11）。自分自身と子孫は選べない（循環を防ぐ） */
+  function drawPicker(e: LibEntry, rel: Relations): void {
+    const blocked = descendants(e.doc.id, rel).add(e.doc.id);
+    const chosen = new Set(parentsOf(e.doc));
+    const unknown = [...chosen].filter((p) => !lib.get(p));
+    const filter = el('input', { type: 'search', placeholder: '親にする図を探す', oninput: () => drawList() });
+    filter.setAttribute('aria-label', '親にする図を探す');
+    const list = el('div', { className: 'lib-pick-list' });
+    const drawList = () => {
+      const cands = queryLibrary(lib.list().filter((c) => !blocked.has(c.doc.id)), { tag: '', text: filter.value, sort: 'name' });
+      list.replaceChildren(
+        ...unknown.map((p) => {
+          const cb = el('input', { type: 'checkbox', checked: chosen.has(p), onchange: () => { if (cb.checked) chosen.add(p); else chosen.delete(p); } });
+          return el('label', { className: 'lib-pick' }, cb, el('span', { className: 'lib-unknown', textContent: `不明な親（${p.slice(0, 4)}…）` }));
+        }),
+        ...cands.map((c) => {
+          const cb = el('input', { type: 'checkbox', checked: chosen.has(c.doc.id), onchange: () => { if (cb.checked) chosen.add(c.doc.id); else chosen.delete(c.doc.id); } });
+          cb.setAttribute('aria-label', `${entryName(c)} を親にする`);
+          const img = el('div', { className: 'lib-pick-thumb' });
+          img.innerHTML = thumb(c.doc, 120);
+          return el('label', { className: 'lib-pick' }, cb, img, el('span', { textContent: entryName(c) }));
+        }),
+      );
+    };
+    drawList();
+    detail.replaceChildren(
+      el('h3', { className: 'lib-detail-name', textContent: `「${entryName(e)}」の親を選ぶ` }),
+      el('p', { className: 'card-note', textContent: '親（派生元）は複数選べます。チェックを外すと解除です。この図の派生（子や孫）は選べません。' }),
+      filter,
+      list,
+      el('div', { className: 'button-row lib-pick-actions' },
+        el('button', { type: 'button', className: 'btn btn-primary', textContent: '決定', onclick: () => {
+          const before = parentsOf(e.doc);
+          const after = [...before.filter((p) => chosen.has(p)), ...[...chosen].filter((p) => !before.includes(p))];
+          pickingFor = null;
+          if (after.join() !== before.join()) {
+            changeDoc(e.doc, { parents: after.length ? after : undefined });
+            host.toast('親を変えました。「変更した図を保存」で PNG に保存してください');
+          }
+          refresh();
+        } }),
+        el('button', { type: 'button', className: 'btn', textContent: 'やめる', onclick: () => { pickingFor = null; refresh(); } })),
     );
   }
 
   refresh();
-  return { id: 'library', label: 'ライブラリ', icon: '❖', node, onShow: refresh };
+  return {
+    id: 'library',
+    label: 'ライブラリ',
+    icon: '❖',
+    node,
+    onShow: refresh,
+    // 作成画面で直した図がライブラリにあれば、ライブラリも新しくして「未保存」にする
+    onDocChange: (doc) => { if (lib.get(doc.id)) lib.update(doc); },
+  };
 }

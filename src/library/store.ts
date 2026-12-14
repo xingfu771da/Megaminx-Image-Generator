@@ -8,8 +8,10 @@ import { docTags, matchesTag } from '../dev/tags';
 
 export interface LibEntry {
   doc: DiagramDoc;
-  /** 読み込んだ PNG のファイル名（フォルダを読み込んだときはフォルダからの道筋） */
+  /** 読み込んだ PNG のファイル名（フォルダを読み込んだときはフォルダからの道筋）。ライブラリで新しく作った図は '' */
   source: string;
+  /** ライブラリや作成画面で変えたが、まだ PNG に保存していない */
+  dirty?: boolean;
 }
 
 export interface AddResult { added: number; updated: number; unchanged: number; /** 端末内に保管できたか */ saved: boolean }
@@ -26,7 +28,7 @@ export class Library {
       const v = JSON.parse(raw) as { loadedAt?: string; entries?: { source?: unknown; doc?: unknown }[] };
       this.loadedAt = typeof v.loadedAt === 'string' ? v.loadedAt : null;
       for (const e of v.entries ?? []) {
-        try { this.entries.push({ source: typeof e.source === 'string' ? e.source : '', doc: parse(JSON.stringify(e.doc)) }); } catch { /* 壊れた 1 件は読み飛ばす */ }
+        try { this.entries.push({ source: typeof e.source === 'string' ? e.source : '', doc: parse(JSON.stringify(e.doc)), ...((e as { dirty?: unknown }).dirty === true ? { dirty: true } : {}) }); } catch { /* 壊れた 1 件は読み飛ばす */ }
       }
     } catch { /* 読めなければ空から始める */ }
   }
@@ -51,6 +53,23 @@ export class Library {
     return { ...r, saved: this.persist() };
   }
 
+  /** 図を変えた（または新しく作った）。PNG に保存するまで「未保存」の印を付ける */
+  update(doc: DiagramDoc, source = ''): boolean {
+    const i = this.entries.findIndex((e) => e.doc.id === doc.id);
+    if (i >= 0) this.entries[i] = { ...this.entries[i], doc, dirty: true };
+    else this.entries.push({ doc, source, dirty: true });
+    return this.persist();
+  }
+
+  /** PNG に保存したので「未保存」の印を消す */
+  markSaved(ids: Iterable<string>): void {
+    const set = new Set(ids);
+    this.entries = this.entries.map((e) => (set.has(e.doc.id) ? { doc: e.doc, source: e.source } : e));
+    this.persist();
+  }
+
+  dirtyEntries(): LibEntry[] { return this.entries.filter((e) => e.dirty); }
+
   clear(): void {
     this.entries = [];
     this.loadedAt = null;
@@ -61,7 +80,7 @@ export class Library {
   persist(): boolean {
     if (!this.storage) return true;
     try {
-      this.storage.setItem(this.key(), JSON.stringify({ loadedAt: this.loadedAt, entries: this.entries.map((e) => ({ source: e.source, doc: JSON.parse(serialize(e.doc)) })) }));
+      this.storage.setItem(this.key(), JSON.stringify({ loadedAt: this.loadedAt, entries: this.entries.map((e) => ({ source: e.source, doc: JSON.parse(serialize(e.doc)), ...(e.dirty ? { dirty: true } : {}) })) }));
       return true;
     } catch {
       return false;
