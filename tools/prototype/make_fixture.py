@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import render as R
 
 faces = R.orient(R.dodeca())
-views = {'top': dict(tilt_deg=-8, yaw_deg=0, dist=12), 'persp': dict(tilt_deg=55, yaw_deg=-4, dist=15)}
+views = {'top': dict(tilt_deg=12, yaw_deg=0, dist=12), 'persp': dict(tilt_deg=55, yaw_deg=-4, dist=15)}
 out = {}
 for name, v in views.items():
     cam = R.Camera(v['tilt_deg'], v['yaw_deg'], dist=v['dist'], scale=1.12)

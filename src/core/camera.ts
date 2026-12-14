@@ -19,7 +19,7 @@ export type PresetName = 'top' | 'persp';
 
 /** プリセット視点（A-31） */
 export const VIEW_PRESETS: Record<PresetName, ViewParams> = {
-  top: { tilt: -8, yaw: 0, roll: 0, dist: 12 },
+  top: { tilt: 12, yaw: 0, roll: 0, dist: 12 },
   persp: { tilt: 55, yaw: -4, roll: 0, dist: 15 },
 };
 
