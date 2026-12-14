@@ -13,8 +13,10 @@ export interface KeyValueStorage {
   removeItem(key: string): void;
 }
 
-const GALLERY_KEY = 'mig.gallery.v1';
-const SETTINGS_KEY = 'mig.settings.v1';
+/** 保管の名前の頭。Dev 版は 'mig.'、Release 版は 'mig.release.'（同じサイトでも別々に保管する） */
+export const DEFAULT_PREFIX = 'mig.';
+const galleryKey = (prefix: string) => `${prefix}gallery.v1`;
+const settingsKey = (prefix: string) => `${prefix}settings.v1`;
 
 /** 何も描いていない図（一覧に保管しない） */
 export function isBlankDoc(doc: DiagramDoc): boolean {
@@ -29,9 +31,9 @@ export function isBlankDoc(doc: DiagramDoc): boolean {
 
 export class Gallery {
   private docs: DiagramDoc[];
-  constructor(private readonly storage: KeyValueStorage | null) {
+  constructor(private readonly storage: KeyValueStorage | null, private readonly prefix = DEFAULT_PREFIX) {
     this.docs = [];
-    const raw = storage?.getItem(GALLERY_KEY);
+    const raw = storage?.getItem(galleryKey(prefix));
     if (!raw) return;
     try {
       const arr: unknown = JSON.parse(raw);
@@ -85,7 +87,7 @@ export class Gallery {
   private persist(): boolean {
     if (!this.storage) return true;
     try {
-      this.storage.setItem(GALLERY_KEY, JSON.stringify(this.docs.map((d) => JSON.parse(serialize(d)))));
+      this.storage.setItem(galleryKey(this.prefix), JSON.stringify(this.docs.map((d) => JSON.parse(serialize(d)))));
       return true;
     } catch {
       return false;
@@ -116,9 +118,9 @@ export function defaultSettings(): AppSettings {
 
 const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
-export function loadSettings(storage: KeyValueStorage | null): AppSettings {
+export function loadSettings(storage: KeyValueStorage | null, prefix = DEFAULT_PREFIX): AppSettings {
   const s = defaultSettings();
-  const raw = storage?.getItem(SETTINGS_KEY);
+  const raw = storage?.getItem(settingsKey(prefix));
   if (!raw) return s;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
@@ -135,8 +137,8 @@ export function loadSettings(storage: KeyValueStorage | null): AppSettings {
   return s;
 }
 
-export function saveSettings(storage: KeyValueStorage | null, s: AppSettings): void {
-  try { storage?.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* 保存できなくても動作は続ける */ }
+export function saveSettings(storage: KeyValueStorage | null, s: AppSettings, prefix = DEFAULT_PREFIX): void {
+  try { storage?.setItem(settingsKey(prefix), JSON.stringify(s)); } catch { /* 保存できなくても動作は続ける */ }
 }
 
 /** localStorage が使えない環境（プライベートモードなど）では null */

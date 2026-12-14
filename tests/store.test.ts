@@ -52,6 +52,18 @@ describe('作成画像一覧の保管', () => {
   });
 });
 
+describe('Dev 版と Release 版の保管を分ける', () => {
+  it('名前の頭が違えば、一覧も設定も別々', () => {
+    const st = new MemStorage();
+    new Gallery(st, 'mig.').put(doc('dev1', '2026-12-01T00:00:00Z'));
+    expect(new Gallery(st, 'mig.release.').list()).toEqual([]);
+    const s = defaultSettings(); s.grayAsBlack = true;
+    saveSettings(st, s, 'mig.release.');
+    expect(loadSettings(st, 'mig.').grayAsBlack).toBe(false);
+    expect(loadSettings(st, 'mig.release.').grayAsBlack).toBe(true);
+  });
+});
+
 describe('設定の保存', () => {
   it('保存した値が戻り、不正な値は既定値になる', () => {
     const st = new MemStorage();

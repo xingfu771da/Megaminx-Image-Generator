@@ -11,6 +11,8 @@ import { createToast, el } from './ui';
 export interface ShellOptions {
   /** 見出しの横に添える表示（Dev 版の「Dev」など）。Release 版では渡さない */
   badge?: HTMLElement;
+  /** 端末内に保管するときの名前の頭。省略時は Release 版用の 'mig.release.'（Dev 版は 'mig.'） */
+  storagePrefix?: string;
   /** Dev 版だけで表示する追加情報（設定画面のいちばん下） */
   extra?: HTMLElement;
   /** Dev 版だけの部品（Release 版では渡さない） */
@@ -25,8 +27,9 @@ type Tab = 'editor' | 'gallery' | 'settings';
 export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   root.innerHTML = '';
   const storage = browserStorage();
-  const settings = loadSettings(storage);
-  const gallery = new Gallery(storage);
+  const prefix = opts.storagePrefix ?? 'mig.release.';
+  const settings = loadSettings(storage, prefix);
+  const gallery = new Gallery(storage, prefix);
   const toast = createToast();
   let warnedFull = false;
 
@@ -48,7 +51,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
 
   const editor = mountEditor(views.editor, {
     settings,
-    saveSettings: () => { saveSettings(storage, settings); settingsView.refresh(); },
+    saveSettings: () => { saveSettings(storage, settings, prefix); settingsView.refresh(); },
     onChange: putDoc,
     onImport: (docs) => docs.forEach(putDoc),
     toast: toast.show,
@@ -69,7 +72,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
 
   const settingsView = mountSettings(views.settings, {
     settings,
-    changed: () => { saveSettings(storage, settings); editor.refresh(); },
+    changed: () => { saveSettings(storage, settings, prefix); editor.refresh(); },
   }, opts.extra);
 
   const tabs: [Tab, string, string][] = [['editor', '作成', '✎'], ['gallery', '一覧', '▦'], ['settings', '設定', '⚙']];

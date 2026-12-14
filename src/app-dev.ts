@@ -18,6 +18,7 @@ for (const f of info.features) {
 extra.append(ul);
 
 mountShell(document.getElementById('app')!, {
+  storagePrefix: 'mig.',
   badge: Object.assign(document.createElement('span'), { className: 'badge-dev', textContent: 'Dev' }),
   extra,
   extensions: { editor: tagEditor, gallery: tagFilter },
