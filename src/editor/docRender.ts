@@ -8,14 +8,21 @@ import { faceColors, type ColorKey } from '../core/scheme';
 import type { DiagramDoc } from '../core/document';
 import { baseFileName, uniqueFileNames, type ViewKind } from '../core/fileName';
 import { resolveColors } from './state';
+import { matMul, type Mat3 } from '../core/vec';
 import type { AppSettings } from './store';
 
 export const model = buildMegaminx();
 const baseFaceColor = faceColors(model);
 
-/** 面ごとの色（グレーを黒にする設定を反映） */
-export function faceColorsFor(s: AppSettings): ColorKey[] {
-  return s.grayAsBlack ? baseFaceColor.map((c) => (c === 'gray' ? 'black' : c)) : baseFaceColor;
+/** 面ごとの色（センターの配色と、グレーを黒にする設定を反映） */
+export function faceColorsFor(s: AppSettings, centerColors?: ColorKey[]): ColorKey[] {
+  const base = centerColors ?? baseFaceColor;
+  return s.grayAsBlack ? base.map((c) => (c === 'gray' ? 'black' : c)) : base;
+}
+
+/** 描画に使う回転：持ち替えのあとに自由回転 */
+export function viewRotation(view: DiagramDoc['view']): Mat3 {
+  return view.grip ? matMul(view.rot, view.grip) : view.rot;
 }
 
 export function isRotated(doc: Pick<DiagramDoc, 'view'>): boolean {
@@ -29,9 +36,9 @@ export function viewKind(doc: DiagramDoc): ViewKind {
 export function docRenderOptions(doc: DiagramDoc, s: AppSettings, size = 1200): RenderOptions {
   return {
     view: VIEW_PRESETS[doc.view.preset],
-    rot: doc.view.rot,
+    rot: viewRotation(doc.view),
     size,
-    colors: resolveColors(doc, model, faceColorsFor(s), s.hex),
+    colors: resolveColors(doc, model, faceColorsFor(s, doc.centerColors), s.hex),
     markers: s.showMarkers ? doc.markers : [],
     texts: { top: doc.texts.topOn ? doc.texts.top : '', bottom: doc.texts.bottomOn ? doc.texts.bottom : '', size: doc.texts.size },
     unpainted: s.unpainted,

@@ -104,3 +104,7 @@ body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .filter-count { font-size: 11px; opacity: 0.7; }
 .gallery-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .gallery-tag { font-size: 11px; color: var(--dev); background: var(--dev-bg); border-radius: 4px; padding: 1px 6px; word-break: break-all; }
+/* 持ち替え・アングル固定 */
+.grip-bar { display: grid; grid-template-columns: 1.6fr repeat(6, 1fr) 1.3fr; gap: 4px; margin: -4px 0 10px; }
+.grip-btn { min-height: 40px; padding: 0; font-size: 14px; white-space: nowrap; }
+.button-row [hidden] { display: none; }

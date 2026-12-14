@@ -2,7 +2,8 @@
  * 作成画面の状態と、元に戻す／やり直し（A-01〜A-03、A-10〜A-11）
  */
 import type { MegaminxModel } from '../core/geometry';
-import type { ColorKey } from '../core/scheme';
+import { faceColors, type ColorKey } from '../core/scheme';
+import { fitScheme, sameScheme } from '../core/orientation';
 
 export type CenterMode = 'auto' | 'manual' | 'none';
 
@@ -14,6 +15,10 @@ export interface PaintState {
   manualCenters: number[];
   /** 補助マーカーを ON にしたピース（A-41） */
   markers: string[];
+  /** センターの配色（面の番号 → 色）。省略時は白が上・緑が手前 */
+  centerColors?: ColorKey[];
+  /** 最近色を塗ったセンター（新しい順に 2 面まで。次に塗る面と合わせて配色を決める） */
+  centerAnchors?: { face: number; color: ColorKey }[];
 }
 
 export const emptyState = (): PaintState => ({ stickers: {}, centerMode: 'auto', manualCenters: [], markers: [] });
@@ -46,6 +51,30 @@ export function tapSticker(state: PaintState, id: string, tool: Tool): PaintStat
   }
   if (state.stickers[id] === tool.color) return null;
   return { ...state, stickers: { ...state.stickers, [id]: tool.color } };
+}
+
+/**
+ * 自動モードでセンターを塗る：その面がその色になる配色に変える。
+ * 直前に塗った面と隣り合う面を塗ると、残りのセンターがすべて決まる。
+ * 結果：next＝新しい状態、invalid＝その色は配色に無い、anchorDropped＝直前の面と隣り合えない色なので前の面を変えた
+ */
+export function paintCenter(state: PaintState, model: MegaminxModel, face: number, color: ColorKey): { next: PaintState | null; invalid: boolean; anchorDropped: boolean } {
+  const current = state.centerColors ?? faceColors(model);
+  const anchors = state.centerAnchors ?? [];
+  const fit = fitScheme(model, current, face, color, anchors.find((a) => a.face !== face));
+  if (!fit) return { next: null, invalid: true, anchorDropped: false };
+  const { scheme, anchorDropped } = fit;
+  const nextAnchors = [{ face, color: scheme[face] }, ...anchors.filter((a) => a.face !== face && scheme[a.face] === a.color)].slice(0, 2);
+  const isDefault = sameScheme(scheme, faceColors(model));
+  const { centerColors: _c, centerAnchors: _a, ...rest } = state;
+  return { next: { ...rest, ...(isDefault ? {} : { centerColors: scheme }), centerAnchors: nextAnchors }, invalid: false, anchorDropped };
+}
+
+/** センターの配色を標準（白が上・緑が手前）に戻す */
+export function resetCenterColors(state: PaintState): PaintState | null {
+  if (!state.centerColors && !state.centerAnchors) return null;
+  const { centerColors: _c, centerAnchors: _a, ...rest } = state;
+  return rest;
 }
 
 export function setCenterMode(state: PaintState, mode: CenterMode): PaintState | null {

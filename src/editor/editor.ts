@@ -11,12 +11,13 @@ import { defaultFileName } from '../core/fileName';
 import { extractDoc, savePng, docToPng } from './exportPng';
 import { COLOR_LABELS, PALETTE, type ColorKey } from '../core/scheme';
 import {
-  History, clearAll, emptyState, setCenterMode, tapSticker, toggleMarker,
+  History, clearAll, emptyState, paintCenter, resetCenterColors, setCenterMode, tapSticker, toggleMarker,
   type CenterMode, type PaintState, type Tool,
 } from './state';
 import { docRenderOptions, exportNames, isRotated, model } from './docRender';
 import { isBlankDoc, type AppSettings } from './store';
 import { el } from './ui';
+import { GRIP_MOVES, gripRotation } from '../core/orientation';
 
 export interface EditorContext {
   settings: AppSettings;
@@ -52,6 +53,8 @@ export interface EditorApi {
   flush(): void;
 }
 
+const isIdentity = (m: Mat3) => m.every((row, i) => row.every((x, j) => Math.abs(x - (i === j ? 1 : 0)) < 1e-9));
+
 export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   const s = ctx.settings;
   const history = new History<PaintState>(emptyState());
@@ -59,6 +62,8 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   /** 自由回転（プリセットを選ぶと回転なしに戻る） */
   let rot: Mat3 = identity();
   let rotated = false;
+  /** x / y / z の持ち替え（プリセットを選んでもそのまま） */
+  let grip: Mat3 = identity();
   let tool: Tool = { kind: 'color', color: 'red' };
   /** 上下のテキスト（A-50〜A-52）。元に戻すの対象外 */
   const texts = { topOn: true, top: '', bottomOn: false, bottom: '', size: s.textSize as TextSize };
@@ -102,6 +107,8 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     if (drag.longPressed || (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD)) return;
     drag.moved = true;
     clearTimeout(drag.timer);
+    // アングル固定中は回さない（指がずれたときは塗らずに終わる）
+    if (s.lockAngle) return;
     // 図の幅いっぱいのドラッグで 180° 回る
     const k = Math.PI / figure.clientWidth;
     const cam = new Camera(VIEW_PRESETS[preset]);
@@ -118,8 +125,23 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     if (wasDrag || ev.type === 'pointercancel') return;
     const target = document.elementFromPoint(ev.clientX, ev.clientY);
     const id = target?.closest('[data-id]')?.getAttribute('data-id');
-    if (id) commit(tapSticker(history.value, id, tool));
+    if (id) tap(id);
   };
+
+  function tap(id: string): void {
+    const st = history.value;
+    if (!id.endsWith(':center') || st.centerMode !== 'auto') { commit(tapSticker(st, id, tool)); return; }
+    // 自動モードのセンター：塗った色に合わせて配色を変える
+    if (tool.kind === 'eraser') { ctx.toast('自動モードのセンターは消せません（センターを「なし」にすると未塗装になります）'); return; }
+    const face = Number(id.split(':')[0]);
+    const prev = st.centerAnchors?.find((a) => a.face !== face);
+    const r = paintCenter(st, model, face, tool.color);
+    if (r.invalid) { ctx.toast(`${COLOR_LABELS[tool.color]}はセンターの配色にない色です`); return; }
+    commit(r.next);
+    if (r.anchorDropped && prev) {
+      ctx.toast(`${COLOR_LABELS[prev.color]}と${COLOR_LABELS[tool.color]}は隣り合わない色のため、前に塗った面も変わりました`);
+    }
+  }
   figure.addEventListener('pointerup', endPointer);
   figure.addEventListener('pointercancel', endPointer);
 
@@ -133,6 +155,19 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   redoBtn.setAttribute('aria-label', 'やり直し');
   const clearBtn = el('button', { type: 'button', className: 'btn', textContent: '全消去', onclick: () => commit(clearAll(history.value)) });
   const toolbar = el('div', { className: 'editor-toolbar' }, ...presetButtons, undoBtn, redoBtn, clearBtn);
+
+  // アングル固定と持ち替え
+  const lockBtn = el('button', { type: 'button', className: 'btn grip-btn', onclick: () => { s.lockAngle = !s.lockAngle; ctx.saveSettings(); draw(); } });
+  lockBtn.title = 'アングル固定（ドラッグで回らなくする）';
+  const gripButtons = GRIP_MOVES.map((m) => {
+    const b = el('button', { type: 'button', className: 'btn grip-btn', textContent: m, onclick: () => { grip = orthonormalize(matMul(gripRotation(model, m), grip)); changed(); } });
+    b.setAttribute('aria-label', `持ち替え ${m}`);
+    return b;
+  });
+  const gripReset = el('button', { type: 'button', className: 'btn grip-btn', textContent: '標準', onclick: () => { grip = identity(); changed(); } });
+  gripReset.title = '持ち替えを標準（白が上・緑が手前）に戻す';
+  gripReset.setAttribute('aria-label', '持ち替えを標準に戻す');
+  const gripBar = el('div', { className: 'grip-bar' }, lockBtn, ...gripButtons, gripReset);
 
   // パレット
   const swatches = PALETTE.map((key) => {
@@ -157,9 +192,11 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     el('button', { type: 'button', textContent: label, onclick: () => commit(setCenterMode(history.value, mode)) }),
   );
   const centerHint = el('p', { className: 'card-note' });
+  const centerReset = el('button', { type: 'button', className: 'btn', textContent: '配色を白上・緑前に戻す', onclick: () => commit(resetCenterColors(history.value)) });
   const centers = el('section', { className: 'card' },
     el('div', { className: 'card-row' }, el('h2', { textContent: 'センター' }), el('div', { className: 'segmented', role: 'group' }, ...modeButtons)),
     centerHint,
+    el('div', { className: 'button-row' }, centerReset),
   );
 
   // 補助マーカー（表示の ON/OFF は設定として保存する）
@@ -211,7 +248,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     },
   });
 
-  root.append(figure, toolbar, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard);
+  root.append(figure, toolbar, gripBar, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard);
   ext?.load(currentDoc());
 
   function currentDoc(): DiagramDoc {
@@ -225,7 +262,8 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
       centerMode: st.centerMode,
       manualCenters: st.manualCenters,
       markers: st.markers,
-      view: { preset, rot },
+      ...(st.centerColors ? { centerColors: st.centerColors } : {}),
+      view: { preset, rot, ...(isIdentity(grip) ? {} : { grip }) },
       texts: { ...texts },
       scheme: { ...s.hex },
       createdAt: meta.createdAt.toISOString(),
@@ -292,13 +330,14 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   }
 
   function loadDoc(doc: DiagramDoc): void {
-    const { formatVersion: _v, id, fileName, stickers, centerMode, manualCenters, markers, view, texts: t, scheme: _s, createdAt, updatedAt: _u, ...extra } = doc;
+    const { formatVersion: _v, id, fileName, stickers, centerMode, manualCenters, markers, centerColors, view, texts: t, scheme: _s, createdAt, updatedAt: _u, ...extra } = doc;
     clearTimeout(saveTimer);
     dirty = false;
     meta = { id, createdAt: new Date(createdAt), fileName: fileName ?? '', extra };
-    history.reset({ stickers, centerMode, manualCenters, markers });
+    history.reset({ stickers, centerMode, manualCenters, markers, ...(centerColors ? { centerColors } : {}) });
     preset = view.preset;
     rot = view.rot;
+    grip = view.grip ?? identity();
     rotated = isRotated(doc);
     Object.assign(texts, t);
     syncInputs();
@@ -310,7 +349,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     flush();
     meta = { id: newId(), createdAt: new Date(), fileName: '', extra: {} };
     history.reset(emptyState());
-    preset = 'top'; rot = identity(); rotated = false;
+    preset = 'top'; rot = identity(); rotated = false; grip = identity();
     Object.assign(texts, { topOn: true, top: '', bottomOn: false, bottom: '', size: s.textSize });
     syncInputs();
     ext?.load(currentDoc());
@@ -355,8 +394,13 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     eraser.setAttribute('aria-pressed', String(tool.kind === 'eraser'));
     toolLabel.textContent = `選択中：${tool.kind === 'eraser' ? '消しゴム' : COLOR_LABELS[tool.color as ColorKey]}`;
     modeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(modes[i][0] === st.centerMode)));
+    lockBtn.textContent = s.lockAngle ? '🔒固定' : '🔓固定';
+    lockBtn.setAttribute('aria-pressed', String(s.lockAngle));
+    lockBtn.setAttribute('aria-label', s.lockAngle ? 'アングル固定：ON' : 'アングル固定：OFF');
+    gripReset.disabled = isIdentity(grip);
+    centerReset.hidden = !st.centerColors;
     centerHint.textContent = {
-      auto: 'すべてのセンターを配色どおりに塗ります。',
+      auto: 'すべてのセンターを配色どおりに塗ります。センターに色を塗ると、その色に合わせて配色が変わります（隣り合う 2 面を塗ると残りが決まります）。',
       manual: 'センターをタップすると、塗る／塗らないが切り替わります（色は配色どおり）。',
       none: 'センターはすべて未塗装になります。',
     }[st.centerMode];

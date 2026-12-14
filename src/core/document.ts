@@ -24,7 +24,10 @@ export interface DiagramDoc {
   centerMode: CenterMode;
   manualCenters: number[];
   markers: string[];
-  view: { preset: PresetName; rot: Mat3 };
+  /** センターの配色（面の番号 → 色）。省略時は白が上・緑が手前 */
+  centerColors?: ColorKey[];
+  /** rot：自由回転、grip：x/y/z の持ち替え（省略時は持ち替えなし） */
+  view: { preset: PresetName; rot: Mat3; grip?: Mat3 };
   texts: { topOn: boolean; top: string; bottomOn: boolean; bottom: string; size: TextSize };
   /** 出力時の配色（色の名前 → 色の値） */
   scheme: Record<ColorKey, string>;
@@ -71,7 +74,10 @@ export function parse(json: string): DiagramDoc {
   const nums = (a: unknown) => (Array.isArray(a) ? a.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 12) : []);
   const strs = (a: unknown) => (Array.isArray(a) ? a.filter((s): s is string => typeof s === 'string') : []);
   const view = isObj(raw.view) ? raw.view : {};
-  const rotOk = Array.isArray(view.rot) && view.rot.length === 3 && view.rot.every((r) => Array.isArray(r) && r.length === 3 && r.every((x) => typeof x === 'number'));
+  const isMat = (m: unknown): m is Mat3 => Array.isArray(m) && m.length === 3 && m.every((r) => Array.isArray(r) && r.length === 3 && r.every((x) => typeof x === 'number' && Number.isFinite(x)));
+  const rotOk = isMat(view.rot);
+  const cc = raw.centerColors;
+  const centerColors = Array.isArray(cc) && cc.length === 12 && cc.every((c) => PALETTE.includes(c as ColorKey)) ? (cc as ColorKey[]) : undefined;
   const texts = isObj(raw.texts) ? raw.texts : {};
   const size = texts.size === 'small' || texts.size === 'large' ? texts.size : 'medium';
   const now = new Date().toISOString();
@@ -88,7 +94,9 @@ export function parse(json: string): DiagramDoc {
     view: {
       preset: view.preset === 'persp' ? 'persp' : 'top',
       rot: rotOk ? (view.rot as Mat3) : [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      ...(isMat(view.grip) ? { grip: view.grip } : {}),
     },
+    centerColors,
     texts: {
       topOn: texts.topOn !== false,
       top: typeof texts.top === 'string' ? texts.top : '',

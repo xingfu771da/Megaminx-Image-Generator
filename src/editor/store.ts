@@ -23,6 +23,7 @@ export function isBlankDoc(doc: DiagramDoc): boolean {
     && !(doc.texts.topOn && doc.texts.top.trim())
     && !(doc.texts.bottomOn && doc.texts.bottom.trim())
     && !(doc.fileName ?? '').trim()
+    && !doc.centerColors
     && (doc.centerMode === 'auto' || (doc.centerMode === 'manual' && doc.manualCenters.length === 0));
 }
 
@@ -105,10 +106,12 @@ export interface AppSettings {
   namingRule: NamingRule;
   /** 新規作成時の文字の大きさ */
   textSize: TextSize;
+  /** アングル固定：ドラッグで回さない */
+  lockAngle: boolean;
 }
 
 export function defaultSettings(): AppSettings {
-  return { hex: { ...DEFAULT_HEX }, unpainted: UNPAINTED, grayAsBlack: false, showMarkers: true, outputSize: 1200, namingRule: 'asIs', textSize: 'medium' };
+  return { hex: { ...DEFAULT_HEX }, unpainted: UNPAINTED, grayAsBlack: false, showMarkers: true, outputSize: 1200, namingRule: 'asIs', textSize: 'medium', lockAngle: false };
 }
 
 const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -124,6 +127,7 @@ export function loadSettings(storage: KeyValueStorage | null): AppSettings {
     if (isHex(v.unpainted)) s.unpainted = v.unpainted;
     if (typeof v.grayAsBlack === 'boolean') s.grayAsBlack = v.grayAsBlack;
     if (typeof v.showMarkers === 'boolean') s.showMarkers = v.showMarkers;
+    if (typeof v.lockAngle === 'boolean') s.lockAngle = v.lockAngle;
     if (v.outputSize === 1200 || v.outputSize === 800 || v.outputSize === 600) s.outputSize = v.outputSize;
     if (v.namingRule === 'asIs' || v.namingRule === 'withView' || v.namingRule === 'withDate') s.namingRule = v.namingRule;
     if (v.textSize === 'small' || v.textSize === 'medium' || v.textSize === 'large') s.textSize = v.textSize;
