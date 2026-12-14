@@ -288,8 +288,10 @@ test('ライブラリ：共有フォルダを開いて読み書き（上書き�
   await expect(page.locator('.toast')).toContainText('個の PNG を書き出しました');
 
   // 開き直すと、覚えている共有フォルダから自動で読み込み直す（書き出しフォルダは読まない）
-  await page.reload();
-  await tab(page, 'library');
-  await expect(page.locator('.lib-folder-row')).toContainText('つながっています');
-  await expect(page.locator('.lib-card')).toHaveCount(3);
+  // （GitHub の自動テストでは同じページの再読み込みでブラウザが落ちることがあるため、新しいページで開く）
+  const again = await page.context().newPage();
+  await again.goto(NEXT);
+  await tab(again, 'library');
+  await expect(again.locator('.lib-folder-row')).toContainText('つながっています');
+  await expect(again.locator('.lib-card')).toHaveCount(3);
 });
