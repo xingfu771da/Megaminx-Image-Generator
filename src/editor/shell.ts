@@ -39,7 +39,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   const views: Record<Tab, HTMLElement> = {
     editor: el('main', { className: 'app-main view' }),
     gallery: el('main', { className: 'app-main view' }),
-    settings: el('main', { className: 'app-main view' }),
+    settings: el('main', { className: 'app-main view settings-view' }),
   };
 
   const putDoc = (doc: DiagramDoc) => {

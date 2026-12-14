@@ -250,7 +250,12 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     },
   });
 
-  root.append(figure, toolbar, gripBar, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard);
+  // PC の幅では、左に図（stage）、右に操作欄（panel）の 2 列にする。スマホではこの順に縦に並ぶ
+  root.classList.add('editor-view');
+  root.append(
+    el('div', { className: 'editor-stage' }, figure, toolbar, gripBar),
+    el('div', { className: 'editor-panel' }, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard),
+  );
   ext?.load(currentDoc());
 
   function currentDoc(): DiagramDoc {
