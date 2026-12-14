@@ -9,7 +9,8 @@ import { Gallery, browserStorage, loadSettings, saveSettings } from './store';
 import { createToast, el } from './ui';
 
 export interface ShellOptions {
-  edition: 'dev' | 'release';
+  /** 見出しの横に添える表示（Dev 版の「Dev」など）。Release 版では渡さない */
+  badge?: HTMLElement;
   /** Dev 版だけで表示する追加情報（設定画面のいちばん下） */
   extra?: HTMLElement;
   /** Dev 版だけの部品（Release 版では渡さない） */
@@ -30,7 +31,7 @@ export function mountShell(root: HTMLElement, opts: ShellOptions): void {
   let warnedFull = false;
 
   const header = el('header', { className: 'app-header' }, el('h1', { textContent: 'Megaminx Image Generator' }));
-  if (opts.edition === 'dev') header.append(el('span', { className: 'badge-dev', textContent: 'Dev' }));
+  if (opts.badge) header.append(opts.badge);
 
   const views: Record<Tab, HTMLElement> = {
     editor: el('main', { className: 'app-main view' }),

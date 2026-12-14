@@ -1,4 +1,5 @@
 import './styles.css';
+import './dev/dev.css';
 import { mountShell } from './editor/shell';
 import { devFeatures } from './dev';
 import { tagEditor, tagFilter } from './dev/tagUi';
@@ -17,7 +18,7 @@ for (const f of info.features) {
 extra.append(ul);
 
 mountShell(document.getElementById('app')!, {
-  edition: 'dev',
+  badge: Object.assign(document.createElement('span'), { className: 'badge-dev', textContent: 'Dev' }),
   extra,
   extensions: { editor: tagEditor, gallery: tagFilter },
 });

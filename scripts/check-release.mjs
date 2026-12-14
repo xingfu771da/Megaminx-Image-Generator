@@ -8,6 +8,9 @@ const devPath = config.match(/DEV_PATH = '([^']+)'/)?.[1];
 const marker = readFileSync('src/dev/index.ts', 'utf8').match(/DEV_ONLY_MARKER = '([^']+)'/)?.[1];
 if (!devPath || !marker) throw new Error('DEV_PATH または DEV_ONLY_MARKER が見つかりません');
 
+/** Release 版に出てはいけない語句（Dev 版の画面の名残） */
+const DEV_WORDS = ['badge-dev', 'dev-info', 'tag-chip', 'tag-filter', 'filter-chip', 'gallery-tag', 'タグで絞り込み', 'よく使うタグ', 'ライブラリ'];
+
 const dist = 'dist';
 if (!existsSync(join(dist, 'index.html'))) throw new Error('dist/index.html がありません。先に npm run build を実行してください');
 
@@ -24,6 +27,10 @@ for (const file of releaseFiles) {
   const text = readFileSync(file, 'latin1');
   if (text.includes(marker)) problems.push(`${file}: Dev 版だけのコードが含まれています`);
   if (text.includes(devPath)) problems.push(`${file}: Dev 版の場所が書かれています`);
+  // Dev 版だけの画面（タグ欄・絞り込み・Dev の表示）の名残がないか
+  for (const word of DEV_WORDS) {
+    if (text.includes(word)) problems.push(`${file}: Dev 版だけの表示「${word}」が含まれています`);
+  }
 }
 
 const devFiles = existsSync(join(dist, devPath)) ? walk(join(dist, devPath)) : [];
