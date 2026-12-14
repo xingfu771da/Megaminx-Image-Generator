@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEV, NEXT, rewriteDoc, savePng, sticker, tab } from './helpers';
+import { DEV, NEXT, readDocBytes, readZip, rewriteDoc, savePng, sticker, tab } from './helpers';
 
 /** ライブラリの図を選ぶ（スマホで詳細が重なっていたら先に閉じる） */
 async function openCard(page: Page, name: string) {
@@ -145,4 +145,49 @@ test('ライブラリ：派生を作成・親の指定・メモ・樹形図・�
   await openCard(page, 'OLL-1');
   await expect(page.getByLabel('メモ', { exact: true })).toHaveValue('ドット形の基本');
   await expect(page.locator('.lib-detail .lib-rels')).toContainText('S2L-02');
+});
+
+test('ライブラリ：整理して書き出し（タグごとのフォルダ・公開用・名前の付け方・目次・印刷用ページ）', async ({ page, browser }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lib3-'));
+  const maker = await (await browser.newContext({ acceptDownloads: true })).newPage();
+  await maker.goto(DEV);
+  const a = join(dir, 'S2L-12.png');
+  rewriteDoc(await makePng(maker, 'S2L-12', ['S2L/ペア分離', '要復習'], '赤', '0:e0'), a, (d) => { d.memo = '秘密のメモ'; });
+  const b = join(dir, 'OLL-1.png');
+  rewriteDoc(await makePng(maker, 'OLL-1', [], '黄', '0:e2'), b, () => {});
+
+  await page.goto(NEXT);
+  await tab(page, 'library');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.lib').getByRole('button', { name: 'PNGを読み込む' }).click()]);
+  await chooser.setFiles([a, b]);
+  await page.getByRole('button', { name: '整理して書き出し' }).click();
+  const panel = page.locator('.lib-organize');
+
+  // タグごとのフォルダ（複数タグはすべてに複製、タグなし）
+  let [dl] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'PNG をまとめて保存（ZIP）' }).click()]);
+  let zip = readZip((await dl.path())!);
+  expect([...zip.keys()].sort()).toEqual(['S2L/ペア分離/S2L-12.png', 'タグなし/OLL-1.png', '要復習/S2L-12.png']);
+  expect(readDocBytes(zip.get('要復習/S2L-12.png')!).memo).toBe('秘密のメモ');
+
+  // 公開用＋名前の付け方（フォルダ分けなし）
+  await panel.getByText('タグごとのフォルダに分ける', { exact: false }).click();
+  await panel.getByText('公開用', { exact: false }).click();
+  await panel.getByLabel('書き出すファイル名の付け方').selectOption('withView');
+  [dl] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'PNG をまとめて保存（ZIP）' }).click()]);
+  zip = readZip((await dl.path())!);
+  expect([...zip.keys()].sort()).toEqual(['OLL-1_overhead.png', 'S2L-12_overhead.png']);
+  const pub = readDocBytes(zip.get('S2L-12_overhead.png')!);
+  expect(pub.tags).toBeUndefined();
+  expect(pub.memo).toBeUndefined();
+  expect(pub.stickers['0:e0']).toBe('red');
+
+  // 目次の画像
+  [dl] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: '目次を画像で保存' }).click()]);
+  expect(dl.suggestedFilename()).toMatch(/^megaminx_index_list_.*\.png$/);
+
+  // 印刷用ページ（タグとメモを載せない）
+  await panel.getByText('タグとメモも載せる', { exact: false }).click();
+  const [popup] = await Promise.all([page.waitForEvent('popup'), panel.getByRole('button', { name: '印刷用ページを開く' }).click()]);
+  await expect(popup.locator('figcaption')).toHaveCount(2);
+  await expect(popup.locator('body')).not.toContainText('秘密のメモ');
 });

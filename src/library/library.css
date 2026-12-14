@@ -61,3 +61,10 @@
   .lib-detail, .lib.has-detail .lib-detail { display: block; position: sticky; top: 71px; inset: auto; z-index: auto; max-height: calc(100vh - 90px); overflow-y: auto; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 12px; }
   .lib-close { display: none; }
 }
+.lib-organize { margin-bottom: 10px; }
+.lib-organize .check { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; margin: 6px 0; }
+.lib-organize .check input { margin-top: 4px; }
+.lib-org-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0; }
+.lib-org-row .check { margin: 0; }
+.lib-org-row select { font: inherit; font-size: 14px; min-height: 36px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; }
+.lib-org-sub { font-size: 14px; margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #e7e5e4; }

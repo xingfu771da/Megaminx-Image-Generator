@@ -1,5 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
 
 export const RELEASE = '/';
@@ -71,4 +73,27 @@ export function rewriteDoc(src: string, dst: string, change: (doc: Record<string
     i += 12 + n;
   }
   writeFileSync(dst, Buffer.concat(parts));
+}
+
+/** 圧縮なしの ZIP（このアプリが作るもの）の中身を取り出す */
+export function readZip(path: string): Map<string, Buffer> {
+  const d = readFileSync(path);
+  const out = new Map<string, Buffer>();
+  let i = 0;
+  while (d.readUInt32LE(i) === 0x04034b50) {
+    const size = d.readUInt32LE(i + 18);
+    const nameLen = d.readUInt16LE(i + 26);
+    const extra = d.readUInt16LE(i + 28);
+    const name = d.toString('utf8', i + 30, i + 30 + nameLen);
+    const start = i + 30 + nameLen + extra;
+    out.set(name, d.subarray(start, start + size));
+    i = start + size;
+  }
+  return out;
+}
+
+export function readDocBytes(bytes: Buffer): Record<string, any> {
+  const p = join(mkdtempSync(join(tmpdir(), 'png-')), 'x.png');
+  writeFileSync(p, bytes);
+  return readDoc(p);
 }

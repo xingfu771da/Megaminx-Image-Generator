@@ -2,18 +2,22 @@
  * ライブラリの画面（Dev 試作版だけ）。
  * L1：複数の PNG・フォルダの読み込み（B-01）、タグ・文字での絞り込みと並べ替え（B-10）、作成画面で開く（B-15）。
  * L2：親の指定（B-11）、派生を作成（B-12）、樹形図（B-13）、不明な親（B-14）、メモの編集、変えた図の保存。
+ * L3：整理して書き出し（タグごとのフォルダ B-20、名前の一括変更 B-21、目次 B-22、公開用 B-24）。
  * PC：左にタグ、中央に一覧（または樹形図）、右に選んだ図の詳細。スマホ：タグは横並び、詳細は画面いっぱいに重ねて表示。
  */
 import { newId, type DiagramDoc } from '../core/document';
 import { formatDate, uniqueFileNames } from '../core/fileName';
 import type { ExtraTab, ExtraTabHost } from '../editor/shell';
-import { docToPng, extractDoc, saveMany } from '../editor/exportPng';
+import { docToPng, extractDoc, saveMany, svgToPng } from '../editor/exportPng';
+import { makeZip } from '../core/zip';
+import type { NamingRule } from '../core/fileName';
 import { exportNames, renderDoc } from '../editor/docRender';
 import { browserStorage } from '../editor/store';
 import { el } from '../editor/ui';
 import { docTags, filterOptions } from '../dev/tags';
 import './library.css';
 import { Library, UNTAGGED, entryName, queryLibrary, type LibEntry, type LibQuery } from './store';
+import { overviewList, overviewTree, planExport, printPage } from './organize';
 import { buildTree, descendants, parentsOf, relationLabel, relations, type Relations, type TreeNode } from './relations';
 
 const fmt = (iso: string) => {
@@ -21,6 +25,18 @@ const fmt = (iso: string) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+
+/** ファイルをダウンロードする（スマホでも ZIP はダウンロード。フォルダ分けを保つため） */
+function download(bytes: Uint8Array, name: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 export function libraryTab(prefix: string) {
   return (host: ExtraTabHost): ExtraTab[] => [mountLibrary(host, new Library(browserStorage(), prefix))];
@@ -50,7 +66,39 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
     selectedId = null;
     refresh();
   } });
+  const organizeBtn = el('button', { type: 'button', className: 'btn', textContent: '整理して書き出し', onclick: () => { organize.hidden = !organize.hidden; refresh(); } });
   const title = el('h2', { className: 'view-title' });
+
+  // 整理して書き出し（L3）
+  const scopeShown = el('input', { type: 'radio', name: 'lib-scope', checked: true });
+  const scopeAll = el('input', { type: 'radio', name: 'lib-scope' });
+  const scopeShownLabel = el('span');
+  const scopeAllLabel = el('span');
+  const ruleSelect = el('select', {},
+    el('option', { value: 'asIs', textContent: 'そのまま' }),
+    el('option', { value: 'withView', textContent: 'ファイル名_視点' }),
+    el('option', { value: 'withDate', textContent: '日付_ファイル名' }));
+  ruleSelect.setAttribute('aria-label', '書き出すファイル名の付け方');
+  const byTagCb = el('input', { type: 'checkbox', checked: true });
+  const publicCb = el('input', { type: 'checkbox' });
+  const detailsCb = el('input', { type: 'checkbox', checked: true });
+  const zipBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNG をまとめて保存（ZIP）', onclick: () => { void exportZip(); } });
+  const overviewBtn = el('button', { type: 'button', className: 'btn', textContent: '目次を画像で保存', onclick: () => { void exportOverview(); } });
+  const printBtn = el('button', { type: 'button', className: 'btn', textContent: '印刷用ページを開く', onclick: () => openPrint() });
+  const organize = el('section', { className: 'card lib-organize', hidden: true },
+    el('div', { className: 'card-head' }, el('h2', { textContent: '整理して書き出し' }),
+      el('button', { type: 'button', className: 'btn', textContent: '閉じる', onclick: () => { organize.hidden = true; } })),
+    el('div', { className: 'lib-org-row' }, el('span', { className: 'card-label', textContent: '対象' }),
+      el('label', { className: 'check' }, scopeShown, scopeShownLabel), el('label', { className: 'check' }, scopeAll, scopeAllLabel)),
+    el('label', { className: 'lib-org-row' }, el('span', { className: 'card-label', textContent: 'ファイル名' }), ruleSelect),
+    el('label', { className: 'check' }, byTagCb, el('span', { textContent: 'タグごとのフォルダに分ける（タグが複数ある図は、すべてのタグのフォルダに入れます。タグのない図は「タグなし」）' })),
+    el('label', { className: 'check' }, publicCb, el('span', { textContent: '公開用（タグ・親・メモを取り除く。図を直すのに必要な情報だけ残す）' })),
+    el('div', { className: 'button-row' }, zipBtn),
+    el('h3', { className: 'lib-org-sub', textContent: '目次（解法集の一覧）' }),
+    el('p', { className: 'card-note', textContent: '今の表示（一覧なら絞り込み・並び順どおり、樹形図なら枝分かれのまま）で作ります。' }),
+    el('label', { className: 'check' }, detailsCb, el('span', { textContent: 'タグとメモも載せる（仲間内向け。公開する目次では外してください）' })),
+    el('div', { className: 'button-row' }, overviewBtn, printBtn),
+  );
   const sourceNote = el('p', { className: 'card-note lib-source' });
 
   // 絞り込み・並べ替え・表示
@@ -74,8 +122,9 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
   const detail = el('section', { className: 'lib-detail' });
 
   const node = el('div', { className: 'lib' },
-    el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, filesBtn, folderBtn, saveBtn, clearBtn, fileInput, folderInput)),
+    el('div', { className: 'view-head' }, title, el('div', { className: 'button-row' }, filesBtn, folderBtn, saveBtn, organizeBtn, clearBtn, fileInput, folderInput)),
     sourceNote,
+    organize,
     el('div', { className: 'lib-tools' }, search, sortSelect, viewSwitch),
     el('div', { className: 'lib-body' }, side, el('div', { className: 'lib-main' }, treeNote, grid, tree, empty), detail),
   );
@@ -130,6 +179,68 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
       refresh();
     }
   }
+
+  /** 書き出しの対象：表示中の図（一覧の絞り込みどおり）か、すべて */
+  function targets(): LibEntry[] {
+    const all = lib.list();
+    return scopeAll.checked || view === 'tree' ? queryLibrary(all, { tag: '', text: '', sort: q.sort }) : queryLibrary(all, q);
+  }
+
+  async function exportZip(): Promise<void> {
+    const list = targets();
+    if (!list.length) return;
+    zipBtn.disabled = true;
+    try {
+      const plan = planExport(list, { rule: ruleSelect.value as NamingRule, byTag: byTagCb.checked, public: publicCb.checked });
+      const files = [];
+      const cache = new Map<DiagramDoc, Uint8Array>();
+      for (const f of plan) {
+        let bytes = cache.get(f.doc);
+        if (!bytes) { bytes = await docToPng(f.doc, host.settings, host.settings.outputSize); cache.set(f.doc, bytes); }
+        files.push({ name: f.path, data: bytes });
+      }
+      const kind = publicCb.checked ? 'public' : byTagCb.checked ? 'by-tag' : 'all';
+      download(makeZip(files), `megaminx_${kind}_${formatDate(new Date())}.zip`, 'application/zip');
+      host.toast(`${list.length} 枚の図を ${files.length} 個の PNG にして ZIP で保存しました`);
+    } catch (e) {
+      host.toast(`保存できませんでした：${(e as Error).message}`);
+    } finally {
+      zipBtn.disabled = false;
+    }
+  }
+
+  const overviewOpts = () => ({ title: `メガミンクス解法集（${formatDate(new Date())}）`, details: detailsCb.checked, settings: host.settings });
+
+  async function exportOverview(): Promise<void> {
+    const all = lib.list();
+    if (!all.length) return;
+    overviewBtn.disabled = true;
+    try {
+      const pages = view === 'tree'
+        ? overviewTree(buildTree(all.map((e) => e.doc), nameOrder), (id) => lib.get(id)!, overviewOpts())
+        : overviewList(targets(), overviewOpts());
+      const pngs = [];
+      for (const pg of pages) pngs.push(await svgToPng(pg.svg, pg.width, pg.height));
+      const base = `megaminx_index_${view === 'tree' ? 'tree' : 'list'}_${formatDate(new Date())}`;
+      if (pngs.length === 1) download(pngs[0], `${base}.png`, 'image/png');
+      else download(makeZip(pngs.map((b, i) => ({ name: `${base}_${i + 1}.png`, data: b }))), `${base}.zip`, 'application/zip');
+      host.toast(pngs.length === 1 ? '目次を画像で保存しました' : `目次を ${pngs.length} ページの画像にして ZIP で保存しました`);
+    } catch (e) {
+      host.toast(`保存できませんでした：${(e as Error).message}`);
+    } finally {
+      overviewBtn.disabled = false;
+    }
+  }
+
+  function openPrint(): void {
+    const list = view === 'tree' ? queryLibrary(lib.list(), { tag: '', text: '', sort: 'name' }) : targets();
+    const w = window.open('', '_blank');
+    if (!w) { host.toast('新しいタブを開けませんでした。ポップアップを許可してください'); return; }
+    w.document.write(printPage(list, overviewOpts()));
+    w.document.close();
+  }
+
+  const nameOrder = (a: string, b: string) => entryName(lib.get(a)!).localeCompare(entryName(lib.get(b)!), 'ja', { numeric: true });
 
   function changeDoc(doc: DiagramDoc, patch: Partial<DiagramDoc>): void {
     const next: DiagramDoc = { ...doc, ...patch, updatedAt: new Date().toISOString() };
@@ -197,6 +308,11 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
       : '';
 
     const shown = queryLibrary(all, q);
+    organizeBtn.hidden = all.length === 0;
+    organizeBtn.setAttribute('aria-pressed', String(!organize.hidden));
+    scopeShownLabel.textContent = view === 'tree' ? '表示中の図（樹形図ではすべて）' : `表示中の図（${shown.length}）`;
+    scopeAllLabel.textContent = `すべて（${all.length}）`;
+    if (!all.length) organize.hidden = true;
     title.textContent = view === 'list' && shown.length !== all.length ? `ライブラリ（${shown.length}／${all.length}）` : `ライブラリ（${all.length}）`;
     empty.hidden = (view === 'list' ? shown.length : all.length) > 0;
     empty.textContent = all.length
@@ -220,7 +336,7 @@ function mountLibrary(host: ExtraTabHost, lib: Library): ExtraTab {
         return card;
       }));
     } else {
-      const order = (a: string, b: string) => entryName(lib.get(a)!).localeCompare(entryName(lib.get(b)!), 'ja', { numeric: true });
+      const order = nameOrder;
       treeNote.textContent = '元の図から派生へ枝分かれして表示します。親が 2 つ以上ある図は、それぞれの親の下に出ます。';
       tree.replaceChildren(el('ul', { className: 'lib-tree-list' }, ...buildTree(docs, order).map(treeItem)));
     }
