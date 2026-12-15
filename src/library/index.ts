@@ -1,10 +1,10 @@
 /**
  * ライブラリ（第2段階）の入口。
- * このフォルダのコードは「Dev 試作版」にだけ入れる。仲間が使っている Dev 版と、Release 版には含めない
- * （scripts/check-release.mjs で確認する）。完成してオーナーの OK が出たら Dev 版に組み込む。
+ * 2026-12-15 に Dev 版へ組み込んだ（それまでは Dev 試作版だけ）。Release 版には含めない
+ * （scripts/check-release.mjs で確認する）。試作版は、これからも新しい機能を先に試す場所として残す。
  */
 
-/** Dev 版・Release 版に混入していないかを確認するための目印 */
+/** Release 版に混入していないか、Dev 版・試作版に入っているかを確認するための目印 */
 export const LIBRARY_ONLY_MARKER = 'MIG-LIB-ONLY-2c9d';
 
 /** 試作版の設定画面に出す案内 */

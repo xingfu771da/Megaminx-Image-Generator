@@ -77,9 +77,10 @@ test('ライブラリ：読み込み・絞り込み・並べ替え・詳細・�
   await expect(page.getByLabel('ファイル名（任意）')).toHaveValue('S2L-12');
   expect(await sticker(page, '0:e0').getAttribute('fill')).toBe('#ff0000');
 
-  // Dev 版にはライブラリのタブがない
+  // Dev 版にもライブラリのタブがあり、試作版とは別に保管している
   await page.goto(DEV);
-  await expect(page.locator('.tab[data-tab="library"]')).toHaveCount(0);
+  await tab(page, 'library');
+  await expect(page.locator('.lib-card')).toHaveCount(0);
 });
 
 test('ライブラリ：派生を作成・親の指定・メモ・樹形図・不明な親・変更した図の保存', async ({ page, browser }) => {

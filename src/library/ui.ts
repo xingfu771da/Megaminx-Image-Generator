@@ -17,6 +17,7 @@ import { browserStorage } from '../editor/store';
 import { el } from '../editor/ui';
 import { docTags, filterOptions } from '../dev/tags';
 import './library.css';
+import { LIBRARY_ONLY_MARKER } from '.';
 import { Library, UNTAGGED, entryName, queryLibrary, type LibEntry, type LibQuery } from './store';
 import { EXPORT_FOLDER_PREFIX, ensurePermission, folderSupported, freePath, pickFolder, readFileAt, recallFolder, rememberFolder, scanPngs, writeFileAt, type DirHandle } from './folder';
 import { overviewList, overviewTree, planExport, printPage } from './organize';
@@ -150,6 +151,8 @@ function mountLibrary(host: ExtraTabHost, lib: Library, folderDb: string): Extra
     el('div', { className: 'lib-tools' }, search, sortSelect, viewSwitch),
     el('div', { className: 'lib-body' }, side, el('div', { className: 'lib-main' }, treeNote, grid, tree, empty), detail),
   );
+
+  node.dataset.marker = LIBRARY_ONLY_MARKER;
 
   async function importFiles(input: HTMLInputElement): Promise<void> {
     // フォルダを読み込んだときは PNG 以外のファイルを黙って飛ばす（選んだファイルはすべて試す）
