@@ -230,14 +230,18 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   const nameInput = el('input', { type: 'text', oninput: () => { meta.fileName = nameInput.value; changed(); } });
   nameInput.setAttribute('aria-label', 'ファイル名（任意）');
   const fileInput = el('input', { type: 'file', accept: 'image/png', multiple: true, hidden: true, onchange: () => { void importFiles(); } });
-  const saveBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNGで保存', onclick: () => { void exportPng(); } });
+  // 「PNGで保存（上書き）」は同じ図（同じ ID）の新しい版として保存する。
+  // 「別の図として保存（新規）」は新しい ID を付けて保存する。親は付けない（2026-12-15 決定）
+  const saveBtn = el('button', { type: 'button', className: 'btn btn-primary', textContent: 'PNGで保存（上書き）', onclick: () => { void exportPng(); } });
+  const saveNewBtn = el('button', { type: 'button', className: 'btn', textContent: '別の図として保存（新規）', onclick: () => { void exportAsNew(); } });
   const loadBtn = el('button', { type: 'button', className: 'btn', textContent: 'PNGを読み込む', onclick: () => fileInput.click() });
   const newBtn = el('button', { type: 'button', className: 'btn', textContent: '新規作成', onclick: () => newDiagram() });
   const outputNote = el('p', { className: 'card-note' });
   const fileCard = el('section', { className: 'card' },
     el('div', { className: 'card-head' }, el('h2', { textContent: '保存' })),
     el('label', { className: 'field' }, el('span', { className: 'card-label', textContent: 'ファイル名（任意）' }), nameInput),
-    el('div', { className: 'button-row' }, saveBtn, loadBtn, newBtn, fileInput),
+    el('div', { className: 'button-row' }, saveBtn, saveNewBtn, loadBtn, newBtn, fileInput),
+    el('p', { className: 'card-note', textContent: '「上書き」は同じ図の新しい版として保存します。元の図を残して別の図にしたいときは「別の図として保存（新規）」を使ってください（元の図は「一覧」に残ります）。' }),
     outputNote,
     el('p', { className: 'card-note', textContent: '作った図は「一覧」に自動で保管されます。保存した PNG には編集データが入っていて、「PNGを読み込む」で続きから編集できます（SNS などで再圧縮された画像は読み込めません）。' }),
   );
@@ -308,6 +312,36 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
       ctx.toast(`保存できませんでした：${(e as Error).message}`);
     } finally {
       saveBtn.disabled = false;
+    }
+  }
+
+  /** 別の図として保存（新規）：新しい ID・作成日時を付ける（親・メモは引き継がない）。作成画面は新しい図に切り替わる */
+  async function exportAsNew(): Promise<void> {
+    saveNewBtn.disabled = true;
+    try {
+      flush();
+      const src = currentDoc();
+      const now = new Date().toISOString();
+      const { memo: _m, parents: _p, ...rest } = src;
+      const child: DiagramDoc = {
+        ...rest,
+        id: newId(),
+        createdAt: now,
+        updatedAt: now,
+        ...(src.fileName ? { fileName: `${src.fileName}_コピー` } : {}),
+      };
+      loadDoc(child);
+      ctx.onChange(child);
+      const png = await docToPng(child, s, s.outputSize);
+      const [name] = exportNames([child], s);
+      const result = await savePng(png, name);
+      ctx.toast(result === 'cancelled'
+        ? '別の図にしました（PNG は保存していません）。元の図は「一覧」に残っています'
+        : `別の図として ${name} を保存しました。元の図は「一覧」に残っています`);
+    } catch (e) {
+      ctx.toast(`保存できませんでした：${(e as Error).message}`);
+    } finally {
+      saveNewBtn.disabled = false;
     }
   }
 

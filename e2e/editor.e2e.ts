@@ -105,6 +105,27 @@ for (const [edition, url] of [['Release', RELEASE], ['Dev', DEV]] as const) {
       expect(await page.locator('.editor-figure').innerHTML()).toBe(html);
     });
 
+    test('別の図として保存（新規）：新しい ID・親は付けない・元の図は一覧に残る', async ({ page }) => {
+      await sticker(page, '0:e0').click();
+      await page.getByLabel('ファイル名（任意）').fill('S2L-1');
+      const orig = readDoc(await savePng(page, page.getByRole('button', { name: 'PNGで保存（上書き）' })));
+      await page.getByRole('button', { name: '赤', exact: true }).click();
+      await sticker(page, '0:e1').click();
+      const child = readDoc(await savePng(page, page.getByRole('button', { name: '別の図として保存（新規）' })));
+      expect(child.id).not.toBe(orig.id);
+      expect(child.parents).toBeUndefined();
+      expect(child.fileName).toBe('S2L-1_コピー');
+      expect(child.stickers['0:e1']).toBe('red');
+      await expect(page.getByLabel('ファイル名（任意）')).toHaveValue('S2L-1_コピー');
+      // 上書きはそのまま同じ ID
+      const again = readDoc(await savePng(page, page.getByRole('button', { name: 'PNGで保存（上書き）' })));
+      expect(again.id).toBe(child.id);
+      await page.waitForTimeout(600);
+      await tab(page, 'gallery');
+      await expect(page.locator('.gallery-name')).toHaveCount(2);
+      expect((await page.locator('.gallery-name').allTextContents()).sort()).toEqual(['S2L-1', 'S2L-1_コピー']);
+    });
+
     test('一覧：自動で保管・開き直し・複製・削除', async ({ page }) => {
       page.on('dialog', (d) => d.accept());
       await sticker(page, '0:e0').click();
