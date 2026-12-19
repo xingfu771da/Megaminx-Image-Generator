@@ -18,6 +18,7 @@ import { docRenderOptions, exportNames, isRotated, model } from './docRender';
 import { isBlankDoc, type AppSettings } from './store';
 import { el } from './ui';
 import { GRIP_MOVES, gripRotation } from '../core/orientation';
+import { STATE_PRESETS, type StatePreset } from '../core/presets';
 
 export interface EditorContext {
   settings: AppSettings;
@@ -188,6 +189,26 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
     el('div', { className: 'palette' }, ...swatches, eraser),
   );
 
+  // 状態のプリセット（F2L・S2L）。押すとその状態に塗り替え、視点も合わせる（元に戻すで戻せる）
+  const applyPreset = (p: StatePreset) => {
+    history.push({ stickers: { ...p.stickers }, centerMode: 'auto', manualCenters: [], markers: [...p.markers] });
+    preset = p.view.preset;
+    rot = p.view.rot.map((r) => [...r]) as Mat3;
+    grip = p.view.grip.map((r) => [...r]) as Mat3;
+    rotated = false;
+    changed();
+    ctx.toast(`${p.label} の状態にしました（色は「元に戻す」で戻せます）`);
+  };
+  const presetCard = el('section', { className: 'card' },
+    el('div', { className: 'card-row' }, el('h2', { textContent: 'プリセット' }),
+      el('div', { className: 'button-row preset-buttons' }, ...STATE_PRESETS.map((p) => {
+        const b = el('button', { type: 'button', className: 'btn', textContent: p.label, onclick: () => applyPreset(p) });
+        b.title = p.title;
+        b.setAttribute('aria-label', `プリセット ${p.label}：${p.title}`);
+        return b;
+      }))),
+  );
+
   // センター
   const modes: [CenterMode, string][] = [['auto', '自動'], ['manual', '手動'], ['none', 'なし']];
   const modeButtons = modes.map(([mode, label]) =>
@@ -258,7 +279,7 @@ export function mountEditor(root: HTMLElement, ctx: EditorContext): EditorApi {
   root.classList.add('editor-view');
   root.append(
     el('div', { className: 'editor-stage' }, figure, toolbar, gripBar),
-    el('div', { className: 'editor-panel' }, palette, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard),
+    el('div', { className: 'editor-panel' }, palette, presetCard, centers, markerCard, textCard, ...(ext ? [ext.node] : []), fileCard),
   );
   ext?.load(currentDoc());
 

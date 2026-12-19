@@ -126,6 +126,25 @@ for (const [edition, url] of [['Release', RELEASE], ['Dev', DEV]] as const) {
       expect((await page.locator('.gallery-name').allTextContents()).sort()).toEqual(['S2L-1', 'S2L-1_コピー']);
     });
 
+    test('プリセット F2L・S2L：その状態と視点になり、元に戻せる', async ({ page }) => {
+      await sticker(page, '0:e0').click();
+      await page.getByRole('button', { name: /^プリセット F2L/ }).click();
+      let doc = readDoc(await savePng(page, page.getByRole('button', { name: 'PNGで保存（上書き）' })));
+      expect(Object.keys(doc.stickers)).toHaveLength(10);
+      expect(doc.stickers['0:e0']).toBe('white');
+      expect(doc.markers).toEqual(['V6']);
+      expect(doc.view.preset).toBe('persp');
+      expect(doc.view.grip).toBeTruthy();
+      await page.getByRole('button', { name: /^プリセット S2L/ }).click();
+      doc = readDoc(await savePng(page, page.getByRole('button', { name: 'PNGで保存（上書き）' })));
+      expect(Object.keys(doc.stickers)).toHaveLength(42);
+      expect(doc.stickers['6:e0']).toBe('beige');
+      await page.getByRole('button', { name: '元に戻す' }).click();
+      await page.getByRole('button', { name: '元に戻す' }).click();
+      doc = readDoc(await savePng(page, page.getByRole('button', { name: 'PNGで保存（上書き）' })));
+      expect(doc.stickers).toEqual({ '0:e0': 'red' });
+    });
+
     test('一覧：自動で保管・開き直し・複製・削除', async ({ page }) => {
       page.on('dialog', (d) => d.accept());
       await sticker(page, '0:e0').click();

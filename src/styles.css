@@ -102,3 +102,4 @@ body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
   .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
   .gallery-actions { max-width: 600px; top: 51px; }
 }
+.preset-buttons .btn { min-width: 72px; font-weight: 700; }
